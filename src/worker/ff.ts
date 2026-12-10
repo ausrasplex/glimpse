@@ -36,6 +36,8 @@ export const ffmpeg = (args: string[], timeoutMs = 30 * 60e3) => run("ffmpeg", [
 export type Probe = {
   duration: number; width: number; height: number; rotation: number; vcodec: string | null; hasAudio: boolean;
   creation: string | null; isImage: boolean;
+  /** The video's colour tags (ffprobe names), e.g. transfer "arib-std-b67" (HLG) or "smpte2084" (PQ) for HDR. */
+  color: { transfer: string | null; primaries: string | null; space: string | null };
 };
 
 export async function probe(file: string): Promise<Probe> {
@@ -61,8 +63,23 @@ export async function probe(file: string): Promise<Probe> {
   if (rotation === 90 || rotation === 270) [w, h] = [h, w];
   return {
     duration: isFinite(dur) ? dur : 0, width: w, height: h, rotation, vcodec: v ? String(v.codec_name) : null, hasAudio: !!a,
-    creation: ftags["com.apple.quicktime.creationdate"] || ftags.creation_time || vtags.creation_time || null, isImage
+    creation: ftags["com.apple.quicktime.creationdate"] || ftags.creation_time || vtags.creation_time || null, isImage,
+    color: { transfer: v?.color_transfer ? String(v.color_transfer) : null, primaries: v?.color_primaries ? String(v.color_primaries) : null, space: v?.color_space ? String(v.color_space) : null }
   };
+}
+
+/** True for HDR video (HLG or PQ: most phones film this by default now, iPhones included). */
+export const isHdr = (c: Probe["color"]) => c.transfer === "arib-std-b67" || c.transfer === "smpte2084";
+
+/**
+ * Filters that turn an HDR frame into ordinary (SDR, BT.709) colour for a JPEG. A JPEG has no HDR colour tags, so
+ * without this a still from an HDR video comes out washed out and off colour while the video itself looks right.
+ * The input's tags are given explicitly so it works even if a step on the way dropped them. Empty for SDR video.
+ */
+export function sdrStill(c: Probe["color"]): string {
+  if (!isHdr(c)) return "";
+  const tin = c.transfer!, pin = c.primaries || "bt2020", min = c.space === "bt2020c" ? "bt2020c" : "bt2020nc";
+  return `zscale=tin=${tin}:pin=${pin}:min=${min}:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,`;
 }
 
 export const orientOf = (w: number, h: number) => (!w || !h ? "portrait" : Math.abs(w - h) / Math.max(w, h) < 0.08 ? "square" : w > h ? "landscape" : "portrait");

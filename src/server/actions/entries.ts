@@ -43,15 +43,19 @@ export const saveCapture: Action = async ({ db, user, settings }, a) => {
   const note = str(a.note, 500).trim();
   const moodLabel = str(a.mood, 40).trim() || null;
   const newColor = str(a.newMoodColor, 9);
+  // Muted from the start (set while trimming), rather than only once it's saved.
+  const muted = bool(a.muted);
+  let kind = "";
   await db.transaction(async (tx) => {
     const m = await myMedia(tx, mediaId, user.id);
+    kind = m.kind;
     if (m.status === "FAILED") fail(400, "That file couldn't be processed, so it can't be saved. Choose another one.");
     for (const pid of projectIds) await requireMember(tx, pid, user.id);
     await setClip(tx, m, a, settings.clipLimit);
     const before = await snapshot(tx, projectIds, user.tz);
     for (const pid of projectIds) {
       const eid = id("e_");
-      await tx.insert(schema.entries).values({ id: eid, projectId: pid, mediaId: m.id, authorId: user.id, date, note, mood: moodLabel });
+      await tx.insert(schema.entries).values({ id: eid, projectId: pid, mediaId: m.id, authorId: user.id, date, note, mood: moodLabel, muted });
       const p = await tx.query.projects.findFirst({ where: eq(schema.projects.id, pid) });
       const others = await tx.select({ userId: schema.members.userId }).from(schema.members).where(and(eq(schema.members.projectId, pid), eq(schema.members.status, "ACTIVE")));
       for (const o of others) if (o.userId && o.userId !== user.id) await notify(tx, o.userId, { type: "NEW_CLIPS", title: `${user.name.split(" ")[0]} added a clip to ${p!.name}`, body: note || "Tap to see it", link: { route: "entry", params: { entryId: eid } } });
@@ -66,20 +70,25 @@ export const saveCapture: Action = async ({ db, user, settings }, a) => {
     }
     for (const pid of projectIds) await checkMilestones(tx, pid, before[pid], user.tz);
   });
+  // The poster follows the trim: its first frame. (If the file's still being prepared, that step does it.)
+  if (kind === "video") await enqueue.makePoster(mediaId).catch(() => undefined);
 };
 
 // Swap the video or photo behind your own clip, everywhere it's used. The day, note, mood and projects stay.
 export const replaceEntryMedia: Action = async ({ db, user, settings }, a) => {
   const e = await db.query.entries.findFirst({ where: eq(schema.entries.id, str(a.entryId, 60)) });
   if (!e || e.authorId !== user.id) fail(404, "That entry wasn't found.");
+  let kind = "";
   await db.transaction(async (tx) => {
     const m = await myMedia(tx, str(a.mediaId, 60), user.id);
+    kind = m.kind;
     if (m.status === "FAILED") fail(400, "That file couldn't be processed, so it can't be used. Choose another one.");
     if (m.id === e!.mediaId) fail(400, "That's the clip it already uses.");
     await setClip(tx, m, a, settings.clipLimit);
     await tx.update(schema.entries).set({ mediaId: m.id, trimStart: null, trimEnd: null }).where(and(eq(schema.entries.mediaId, e!.mediaId), eq(schema.entries.authorId, user.id)));
     await gcMedia(tx, [e!.mediaId]);
   });
+  if (kind === "video") await enqueue.makePoster(str(a.mediaId, 60)).catch(() => undefined);
 };
 
 // Adjust a clip's trim: just for this project (owners can do this to anyone's clip), or everywhere (own clips).
@@ -95,6 +104,7 @@ export const saveTrim: Action = async ({ db, user, settings }, a) => {
     await db.update(schema.media).set({ clipStart: start, clipEnd: end }).where(eq(schema.media.id, e!.mediaId));
     await db.update(schema.entries).set({ trimStart: null, trimEnd: null }).where(eq(schema.entries.mediaId, e!.mediaId));
   } else await db.update(schema.entries).set({ trimStart: start, trimEnd: end }).where(eq(schema.entries.id, e!.id));
+  await enqueue.makePoster(e!.mediaId).catch(() => undefined);
 };
 
 export const savePhoto: Action = async ({ db, user }, a) => {

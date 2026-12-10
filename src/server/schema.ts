@@ -89,6 +89,7 @@ export const media = pgTable("media", {
   originalKey: text("original_key"),
   playbackKey: text("playback_key"),
   posterKey: text("poster_key"),
+  posterAt: real("poster_at"), // seconds into the video the poster shows (the clip's start, once trimmed)
   stripKey: text("strip_key"),
   fileName: text("file_name"),
   mime: text("mime"),

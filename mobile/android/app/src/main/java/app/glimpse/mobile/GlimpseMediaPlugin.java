@@ -266,7 +266,11 @@ public class GlimpseMediaPlugin extends Plugin {
                 mr.setDataSource(getContext(), Uri.parse(uri));
                 for (int i = 0; i < times.length(); i++) {
                     long us = (long) (times.optDouble(i, 0) * 1e6);
-                    Bitmap b = mr.getFrameAtTime(us, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                    // Android 8.1+: decode straight to a small bitmap. A full-size frame from a 4K video is ~30 MB each,
+                    // slow to make and it starves the trim preview of the phone's video decoder while the strip fills in.
+                    Bitmap b = android.os.Build.VERSION.SDK_INT >= 27
+                        ? mr.getScaledFrameAtTime(us, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, width, width * 4)
+                        : mr.getFrameAtTime(us, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
                     if (b == null) {
                         out.put(JSONObject.NULL);
                         continue;

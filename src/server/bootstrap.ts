@@ -9,7 +9,8 @@ type User = typeof schema.users.$inferSelect;
 const avatarUrl = (u: { id: string; avatarKey: string | null }) => (u.avatarKey ? `/api/files/avatar/${u.id}?v=${encodeURIComponent(u.avatarKey.slice(-12))}` : null);
 
 export function mediaOut(m: typeof schema.media.$inferSelect, mine: boolean) {
-  const v = m.status === "READY" ? "" : "?s=" + m.status;
+  // The poster's URL changes with the frame it shows (it's cached for a day), and while the file is still being prepared.
+  const v = m.status !== "READY" ? "?s=" + m.status : m.posterAt != null ? "?t=" + m.posterAt.toFixed(2) : "";
   return {
     id: m.id, ownerId: m.ownerId, kind: m.kind, status: m.status, progress: m.progress, error: m.error,
     thumb: m.posterKey ? `/api/files/media/${m.id}/poster${v}` : null,

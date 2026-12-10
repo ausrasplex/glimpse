@@ -13,10 +13,24 @@ import { todayKey, relDay, dayLabel, fmtSec, GRADS, PALETTE, clamp, uid, hexA } 
 const { useState, useEffect, useRef } = React;
 
 // Grab still frames from a local video file, for the filmstrip while the upload runs.
-export function grabFrames(url, times, w) {
+// onEach(i, frame) hands each frame over as it arrives, so the strip fills in rather than appearing all at once.
+export function grabFrames(url, times, w, onEach) {
   // A video from the phone (the app): Android pulls the frames straight from the file, much faster than seeking here.
+  // A few at a time, so the strip fills in as it goes and the phone's video decoder is free in between for the preview.
   const fromPhone = phone && phone.frames && typeof url === "string" ? /^\/_glimpse_media_\/\?uri=(.+)$/.exec(url) : null;
-  if (fromPhone) return phone.frames(decodeURIComponent(fromPhone[1]), times, w || 120).catch(() => []);
+  if (fromPhone) {
+    const uri = decodeURIComponent(fromPhone[1]);
+    const out = [];
+    const BATCH = onEach ? 4 : times.length;
+    const step = (i) => {
+      if (i >= times.length) return Promise.resolve(out);
+      return phone.frames(uri, times.slice(i, i + BATCH), w || 120).then((f) => {
+        f.forEach((x, k) => { out[i + k] = x; if (onEach) onEach(i + k, x); });
+        return step(i + BATCH);
+      }, () => out);
+    };
+    return step(0);
+  }
   return new Promise((resolve) => {
     const v = document.createElement("video");
     v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = url;
@@ -29,11 +43,13 @@ export function grabFrames(url, times, w) {
     };
     v.onloadeddata = () => { const r = (v.videoHeight || 16) / (v.videoWidth || 9); c.width = w || 120; c.height = Math.round((w || 120) * r); next(); };
     v.onseeked = () => {
-      try { c.getContext("2d").drawImage(v, 0, 0, c.width, c.height); out.push(c.toDataURL("image/jpeg", 0.7)); } catch (e) { out.push(null); }
+      let x = null;
+      try { c.getContext("2d").drawImage(v, 0, 0, c.width, c.height); x = c.toDataURL("image/jpeg", 0.7); } catch (e) { /* leave a gap */ }
+      out.push(x); if (onEach) onEach(i, x);
       i++; next();
     };
     v.onerror = () => resolve(out);
-    setTimeout(() => resolve(out), 8000);
+    setTimeout(() => resolve(out), 20000);
   });
 }
 
@@ -285,6 +301,8 @@ export function Trim({ params }) {
   const [playing, setPlaying] = useState(true);
   const [scope, setScope] = useState("project");
   const [busy, setBusy] = useState(false);
+  // The preview has shown its first frame: the filmstrip starts after, so the two don't fight over the phone's decoder.
+  const [shown, setShown] = useState(false);
   const head = useRef(null);
   const d = draft || {};
   const media = d.mediaId ? S.media(db, d.mediaId) : null;
@@ -313,13 +331,26 @@ export function Trim({ params }) {
   }, [d.mediaId]);
 
   // Filmstrip: local frames while the upload runs, otherwise the server's strip image.
+  // Local frames wait for the preview to show (or 1.5s, if it doesn't), then fill in a few at a time.
+  const local = d.source === "file" && !!live.video[d.liveId];
+  const grabbing = useRef(null);
   useEffect(() => {
     if (!d.source || d.kind === "photo") return;
-    if (d.source === "file" && live.video[d.liveId]) {
+    if (!local) { if (media && media.strip) setFrames(stripFrames(media.strip, 20)); return; }
+    if (grabbing.current === d.liveId) return;
+    const key = d.liveId;
+    const go = () => {
+      if (grabbing.current === key) return;
+      grabbing.current = key;
       const n = 20; const times = []; for (let i = 0; i < n; i++) times.push((i + 0.5) * d.duration / n);
-      grabFrames(live.video[d.liveId], times, 60).then((f) => setFrames(f.map((x) => x ? "url(" + x + ") center/cover" : d.grad)));
-    } else if (media && media.strip) setFrames(stripFrames(media.strip, 20));
-  }, [d.source, d.liveId, media && media.strip]);
+      const got = [];
+      grabFrames(live.video[key], times, 60, (i, x) => { if (grabbing.current !== key) return; got[i] = x ? "url(" + x + ") center/cover" : null; setFrames(got.slice()); });
+    };
+    const t = setTimeout(go, shown ? 150 : 1500);
+    return () => clearTimeout(t);
+  }, [d.source, d.liveId, media && media.strip, shown]);
+  // A different video, or leaving: stop filling the strip with the old one's frames.
+  useEffect(() => () => { grabbing.current = null; setFrames([]); setShown(false); }, [d.liveId]);
 
   const onFile = (f, type) => {
     abandon(draft);
@@ -427,8 +458,9 @@ export function Trim({ params }) {
   const cell = dur / n;
   const isPhoto = d.kind === "photo";
   const m = isPhoto ? { kind: "photo", motion: d.motion, thumb: d.thumb || (media && media.thumb), grad: d.grad }
-    : { grad: frames.length ? frames[Math.min(n - 1, Math.floor(start / cell))] : d.grad, liveId: d.source === "file" ? d.liveId : null, src: media ? media.src : null, thumb: null };
-  const tick = (t) => { if (head.current && dur > 0) head.current.style.left = clamp(t / dur * 100, 0, 100) + "%"; };
+    : { grad: (local ? null : frames[Math.min(n - 1, Math.floor(start / cell))]) || d.grad, liveId: d.source === "file" ? d.liveId : null, src: media ? media.src : null, thumb: null };
+  // The playhead stays between the trim handles: a frame or two past the end (or before a seek lands) doesn't show.
+  const tick = (t) => { if (head.current && dur > 0) head.current.style.left = clamp(clamp(t, start, end) / dur * 100, 0, 100) + "%"; };
   // The banner about the filmed day needs room: a smaller preview keeps the trim strip and length buttons on screen.
   const banner = !editing && !replacing && filmedOffer(db, d);
   const box = ORIENT_BOX[d.orient || "portrait"];
@@ -480,11 +512,12 @@ export function Trim({ params }) {
       {!editing && !replacing ? <Steps n={1} of={2} /> : null}
       <div className="scroll">
         <div style={{ display: "flex", justifyContent: "center", padding: "20px 0 0" }}>
-          <ClipView m={m} start={start} end={end} playing={playing} loop onClock={tick} muted={!!(editing && editing.muted)} style={{ width: Math.round(box.w * shrink), height: Math.round(box.h * shrink), maxWidth: "calc(100vw - 40px)", borderRadius: 18 }}>
+          <ClipView m={m} start={start} end={end} playing={playing} loop onClock={tick} onShown={() => setShown(true)} muted={editing ? !!editing.muted : !!d.muted} style={{ width: Math.round(box.w * shrink), height: Math.round(box.h * shrink), maxWidth: "calc(100vw - 40px)", borderRadius: 18 }}>
             <div style={{ position: "absolute", inset: 0, background: "linear-gradient(to top, rgba(0,0,0,0.55), transparent 45%)", pointerEvents: "none" }} />
             {shrink === 1 ? <span className="hrow gap6" style={{ position: "absolute", top: 12, left: 12, padding: "3px 9px", borderRadius: 12, background: "rgba(0,0,0,0.5)", fontSize: 11, fontWeight: 600 }}><Icon name={isPhoto ? "image" : "repeat"} size={11} />{isPhoto ? "Photo · plays as a clip" : "Looping selection"}</span> : null}
+            {!editing && !replacing && !isPhoto ? <button className="iconbtn" aria-label={d.muted ? "Unmute this clip" : "Mute this clip"} aria-pressed={!!d.muted} onClick={() => { haptic("tap"); setDraft((cur) => Object.assign({}, cur, { muted: !cur.muted })); }} style={{ position: "absolute", top: 8, right: 8, width: 34, height: 34, background: "rgba(0,0,0,0.5)", border: "none", zIndex: 1 }}><Icon name={d.muted ? "mute" : "volume"} size={16} color={d.muted ? "var(--accent)" : "#F2EFE9"} /></button> : null}
             <button aria-label={playing ? "Pause" : "Play"} onClick={() => setPlaying(!playing)} style={{ position: "absolute", top: "50%", left: "50%", transform: "translate(-50%,-50%)", width: 52, height: 52, borderRadius: "50%", background: "rgba(0,0,0,0.4)", border: "none", display: "flex", alignItems: "center", justifyContent: "center", color: "#F2EFE9", opacity: playing ? 0.35 : 1 }}><Icon name={playing ? "pause" : "play"} size={20} /></button>
-            <span className="hrow between num" style={{ position: "absolute", left: 12, right: 12, bottom: 12, fontSize: 12, fontWeight: 700 }}><span>{isPhoto ? "" : fmtSec(start)}</span><span style={{ color: "var(--accent)" }}>{len.toFixed(1)}s</span></span>
+            <span className="hrow between num" style={{ position: "absolute", left: 12, right: 12, bottom: 12, fontSize: 12, fontWeight: 700 }}><span>{isPhoto ? "" : fmtSec(start)}{d.muted && !editing && !isPhoto ? " · muted" : ""}</span><span style={{ color: "var(--accent)" }}>{len.toFixed(1)}s</span></span>
           </ClipView>
         </div>
         {!editing && (upPct !== null && upPct < 1 || d.uploadErr || d.immichId) ? (
@@ -616,7 +649,7 @@ export function NoteMood() {
         if (!job) throw new Error("The upload was lost. Choose the video again.");
         mid = await job.promise;
       }
-      await act("saveCapture", { mediaId: mid, start: d.start, len: d.len, motion: d.motion || null, projectIds: d.projectIds, date: d.date || todayKey(), note, mood: r.mood, newMoodColor: r.newColor || null });
+      await act("saveCapture", { mediaId: mid, start: d.start, len: d.len, motion: d.motion || null, muted: d.kind !== "photo" && !!d.muted, projectIds: d.projectIds, date: d.date || todayKey(), note, mood: r.mood, newMoodColor: r.newColor || null });
     } catch (e) { setSaving(false); if (!e.status) toast(e.message, null, "warn"); return; }
     if (d.uploadId) clearPending(d.uploadId);
     haptic("success");
@@ -638,7 +671,7 @@ export function NoteMood() {
               <span className="stack gap2" style={{ minWidth: 0 }}><span className="small muted">Entry date</span><span style={{ fontSize: 14, fontWeight: 700 }}>{date === todayKey() ? "Today · " + dayLabel(date) : relDay(date)}</span></span>
               <button className="chipbtn" onClick={() => setDateOpen(true)}>Change</button>
             </div>
-            <span className="small faint num">{d.len.toFixed(1)}s</span>
+            <span className="small faint num">{d.len.toFixed(1)}s{d.muted && d.kind !== "photo" ? " · muted" : ""}</span>
             <span className="sec" style={{ fontSize: 10.5 }}>Adding to</span>
             <div className="hrow wrap gap6">
               {names.map((p) => { const x = S.myProjects(db, me.id).find((y) => y.p.id === p.id); const col = x ? x.cat.color : "#5BA3A0"; return <span key={p.id} className="tag" style={{ background: hexA(col, 0.15), color: col, fontSize: 11.5, padding: "4px 9px" }}><span className="dot" style={{ width: 6, height: 6, background: col }} />{p.name}</span>; })}

@@ -10,7 +10,7 @@ import { downloadTo, putFile, keys, putStream } from "../server/storage";
 import { getSettings } from "../server/settings";
 import { decrypt } from "../server/crypto";
 import { env } from "../server/env";
-import { ffmpeg, ffmpegProgress, probe, orientOf, run, gpuFor, noteEncoder } from "./ff";
+import { ffmpeg, ffmpegProgress, probe, orientOf, run, gpuFor, noteEncoder, sdrStill, type Probe } from "./ff";
 import { h264, withGpu } from "./encode";
 import { takenDayFrom } from "../shared/dates";
 import { embeddedVideoAt } from "../shared/media";
@@ -84,6 +84,49 @@ export async function motionVideo(mediaId: string, fromId: string) {
   await processMedia(mediaId);
 }
 
+// ---------- Poster frame ----------
+// A JPEG from a video, with HDR turned into ordinary colour. If this ffmpeg can't tone-map, a plain still beats none.
+async function still(args: (filter: string) => string[], color: Probe["color"]) {
+  const tm = sdrStill(color);
+  if (tm) { try { await ffmpeg(args(tm)); return; } catch (e) { console.error("[media] tone-mapping failed, plain still instead:", (e as Error).message.slice(0, 200)); } }
+  await ffmpeg(args(""));
+}
+const posterOf = (src: string, at: number, out: string, color: Probe["color"]) =>
+  still((tm) => ["-ss", at.toFixed(2), "-i", src, "-frames:v", "1", "-vf", tm + "scale='if(gt(iw,ih),-2,480)':'if(gt(iw,ih),480,-2)'", "-q:v", "4", out], color);
+
+// Once the clip's been trimmed and saved, the poster shows the trim's first frame; before that, a frame a fifth of the way in.
+// A project's own trim counts when every entry using the clip starts at the same point (a clip in one project, usually).
+async function posterTime(mediaId: string, duration: number) {
+  const m = await db.query.media.findFirst({ where: eq(schema.media.id, mediaId) });
+  const used = await db.select({ trimStart: schema.entries.trimStart }).from(schema.entries).where(eq(schema.entries.mediaId, mediaId));
+  const starts = [...new Set(used.map((e) => e.trimStart ?? m?.clipStart ?? 0))];
+  const at = !used.length || !m ? duration * 0.2 : starts.length === 1 ? starts[0] : m.clipStart;
+  // A little past the cut, so a frame right on it isn't the one before.
+  return Math.round(Math.min(Math.max(0, at), Math.max(0, duration - 0.1)) * 100) / 100;
+}
+
+/** Redo a video's poster at its clip's start (after a trim is saved). Quick: one frame from the small playback copy. */
+export async function makePoster(mediaId: string) {
+  const m = await db.query.media.findFirst({ where: eq(schema.media.id, mediaId) });
+  // Not ready yet: processMedia makes the poster at the right frame when it finishes.
+  if (!m || m.kind !== "video" || m.status !== "READY" || !m.playbackKey) return;
+  const at = await posterTime(mediaId, m.duration);
+  if (m.posterKey && m.posterAt != null && Math.abs(m.posterAt - at) < 0.005) return;
+  const dir = await tmpDir("poster-" + mediaId);
+  try {
+    const playback = join(dir, "playback.mp4");
+    await downloadTo(m.playbackKey, playback);
+    const p = await probe(playback);
+    const poster = join(dir, "poster.jpg");
+    await posterOf(playback, at, poster, p.color);
+    const key = keys.mediaPoster(m.ownerId, m.id);
+    await putFile(key, poster, "image/jpeg");
+    await setMedia(mediaId, { posterKey: key, posterAt: at });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 export async function processMedia(mediaId: string) {
   const m = await db.query.media.findFirst({ where: eq(schema.media.id, mediaId) });
   if (!m || !m.originalKey) return;
@@ -132,25 +175,28 @@ export async function processMedia(mediaId: string) {
       ], p.duration, (done) => { setMedia(mediaId, { progress: Math.round(5 + done * 65) }).catch(() => undefined); }, 60 * 60e3);
     });
     await setMedia(mediaId, { progress: 70 });
+    // Stills from the playback copy, which keeps the original's colour tags: HDR is tone-mapped for the JPEGs.
     const poster = join(dir, "poster.jpg");
-    const at = Math.min(Math.max(0, m.clipStart || p.duration * 0.2), Math.max(0, p.duration - 0.1));
-    await ffmpeg(["-ss", at.toFixed(2), "-i", playback, "-frames:v", "1", "-vf", "scale='if(gt(iw,ih),-2,480)':'if(gt(iw,ih),480,-2)'", "-q:v", "4", poster]);
+    const at = await posterTime(mediaId, p.duration);
+    await posterOf(playback, at, poster, p.color);
     // Frame strip for the trimmer: 20 frames side by side, evenly spread.
     const strip = join(dir, "strip.jpg");
     const fps = Math.max(0.05, STRIP_FRAMES / Math.max(0.5, p.duration));
-    await ffmpeg(["-i", playback, "-vf", `fps=${fps.toFixed(4)},scale=-2:120,crop='min(iw,96)':120,tile=${STRIP_FRAMES}x1`, "-frames:v", "1", "-q:v", "5", strip]);
+    await still((tm) => ["-i", playback, "-vf", `fps=${fps.toFixed(4)},${tm}scale=-2:120,crop='min(iw,96)':120,tile=${STRIP_FRAMES}x1`, "-frames:v", "1", "-q:v", "5", strip], p.color);
     const pk = keys.mediaPlayback(m.ownerId, m.id), ok = keys.mediaPoster(m.ownerId, m.id), sk = keys.mediaStrip(m.ownerId, m.id);
     await putFile(pk, playback, "video/mp4");
     await putFile(ok, poster, "image/jpeg");
     await putFile(sk, strip, "image/jpeg");
     const taken = m.takenDay ? null : takenDayFrom(p.creation, await ownerTz(m.ownerId));
     await setMedia(mediaId, {
-      status: "READY", progress: 100, playbackKey: pk, posterKey: ok, stripKey: sk,
+      status: "READY", progress: 100, playbackKey: pk, posterKey: ok, posterAt: at, stripKey: sk,
       derivedSize: (await size(playback)) + (await size(poster)) + (await size(strip)),
       width: p.width, height: p.height, orient: orientOf(p.width, p.height), duration: Math.round(p.duration * 10) / 10,
       codec: p.vcodec?.toUpperCase() ?? null, converted: p.vcodec !== "h264",
       ...(taken ? { takenDay: taken.day, takenAt: m.takenAt ?? taken.at } : {})
     });
+    // Saved (and trimmed) while this was running: catch the poster up to the chosen start.
+    await makePoster(mediaId).catch((e) => console.error("[media] poster", mediaId, (e as Error).message));
   } catch (e) {
     console.error("[media]", mediaId, (e as Error).message);
     await setMedia(mediaId, { status: "FAILED", error: "Couldn't process this file. " + (e as Error).message.slice(0, 300) });

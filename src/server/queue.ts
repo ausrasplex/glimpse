@@ -22,6 +22,8 @@ const opts = { removeOnComplete: 200, removeOnFail: 500 };
 export const enqueue = {
   processMedia: (mediaId: string) => queue(Q.media).add("process", { mediaId }, { ...opts, jobId: "media-" + mediaId, attempts: 2, backoff: { type: "fixed", delay: 5000 } }),
   motionVideo: (mediaId: string, fromId: string) => queue(Q.media).add("motion", { mediaId, fromId }, { ...opts, jobId: "motion-" + mediaId, attempts: 2 }),
+  // A new poster frame after the clip's start changes. Unique ids: a finished job with the same id would block a re-add.
+  makePoster: (mediaId: string) => queue(Q.media).add("poster", { mediaId }, { ...opts, jobId: "poster-" + mediaId + "-" + Date.now(), attempts: 2 }),
   importImmich: (mediaId: string, userId: string, assetId: string) => queue(Q.media).add("immich", { mediaId, userId, assetId }, { ...opts, jobId: "immich-" + mediaId, attempts: 2 }),
   renderMash: (mashId: string) => queue(Q.mash).add("render", { mashId }, { ...opts, jobId: "mash-" + mashId + "-" + Date.now() }),
   processTrack: (trackId: string) => queue(Q.track).add("process", { trackId }, { ...opts, jobId: "track-" + trackId }),

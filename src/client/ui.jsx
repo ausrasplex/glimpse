@@ -279,7 +279,7 @@ export function Thumb({ m, className, style, children, label }) {
 // Plays the chosen section of a clip. Real videos loop the section; sample clips show a gentle "playing" sweep.
 // Android's WebView draws a big grey play button over a video that has no poster; a clear one keeps the thumbnail behind it.
 export const NO_POSTER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
-export function ClipView({ m, start, end, playing, onEnded, loop, style, children, fit, muted, onClock }) {
+export function ClipView({ m, start, end, playing, onEnded, loop, style, children, fit, muted, onClock, onShown }) {
   const ref = useRef(null);
   const url = m ? m.liveUrl || (m.liveId ? live.video[m.liveId] : null) || m.src || null : null;
   const [t, setT] = useState(0);
@@ -305,18 +305,33 @@ export function ClipView({ m, start, end, playing, onEnded, loop, style, childre
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
   }, [playing, start, end, url, m && m.id]);
-  // Where the video is, every frame while it plays (timeupdate only fires a few times a second).
+  // Every frame while it plays: loop (or stop) right at the end of the section, and report where it is.
+  // timeupdate only fires a few times a second, so on its own the clip ran up to a quarter second past the end
+  // before jumping back, and anything following the playhead went past the trim and then jumped.
   const clock = useRef(onClock);
   clock.current = onClock;
+  const ended = useRef(onEnded);
+  ended.current = onEnded;
   useEffect(() => {
-    if (!playing || !url || !clock.current) return;
+    if (!playing || !url) return;
     let raf;
-    const tick = () => { if (ref.current && clock.current) clock.current(ref.current.currentTime); raf = requestAnimationFrame(tick); };
+    const tick = () => {
+      const v = ref.current;
+      if (v && !v.seeking) {
+        if (end && v.currentTime >= end - 0.03) {
+          if (loop) v.currentTime = start || 0;
+          else { v.pause(); if (ended.current) ended.current(); return; }
+        }
+        if (clock.current) clock.current(v.currentTime);
+      } else if (v && clock.current) clock.current(start || 0);
+      raf = requestAnimationFrame(tick);
+    };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, url]);
+  }, [playing, url, start, end, loop]);
+  // Backup for when animation frames are paused (a hidden tab): timeupdate still fires.
   const onTime = () => {
-    const v = ref.current; if (!v) return;
+    const v = ref.current; if (!v || v.paused || v.seeking) return;
     if (v.currentTime >= (end || v.duration) - 0.03) {
       if (loop) { v.currentTime = start || 0; } else { v.pause(); onEnded && onEnded(); }
     }
@@ -340,7 +355,7 @@ export function ClipView({ m, start, end, playing, onEnded, loop, style, childre
   }
   return (
     <div className="thumb" style={Object.assign({ background: m ? (m.thumb ? "url(" + m.thumb + ") center/cover, " + m.grad : m.grad) : "#222" }, style)}>
-      {url ? <video ref={ref} src={url} poster={m.thumb || NO_POSTER} muted={!!muted} playsInline onTimeUpdate={onTime} onEnded={onVideoEnd} style={{ objectFit: fit || "cover" }} /> : null}
+      {url ? <video ref={ref} src={url} poster={m.thumb || NO_POSTER} muted={!!muted} playsInline onTimeUpdate={onTime} onEnded={onVideoEnd} onLoadedData={onShown} style={{ objectFit: fit || "cover" }} /> : null}
       {!url && playing ? <div style={{ position: "absolute", left: 0, bottom: 0, height: 3, width: (t * 100) + "%", background: "rgba(255,255,255,0.75)" }} /> : null}
       {!url && playing ? <div style={{ position: "absolute", inset: 0, background: "linear-gradient(110deg, transparent 30%, rgba(255,255,255,0.10) 50%, transparent 70%)", backgroundSize: "200% 100%", backgroundPosition: (100 - t * 200) + "% 0" }} /> : null}
       {children}
