@@ -375,8 +375,9 @@ export function Trim({ params }) {
       delete live.video[key];
       setDraft((cur) => (cur && cur.liveId === key && cur.source !== "server" ? Object.assign({}, cur, { source: "server", duration: undefined }) : cur));
     };
-    // From the phone's gallery: its length and shape are already known, so trimming opens at once.
-    if (f.uri && f.duration > 0 && f.width && f.height) ready(f.duration, f.width, f.height);
+    // From the phone's gallery: its length and shape are already known, so trimming opens at once, and the file isn't
+    // opened a second time just to read them (the preview needs the phone's decoder and storage to itself).
+    if (f.uri && f.duration > 0 && f.width && f.height) { ready(f.duration, f.width, f.height); return; }
     const v = document.createElement("video");
     v.preload = "metadata"; v.muted = true; v.src = url;
     v.onloadedmetadata = () => {

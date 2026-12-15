@@ -121,7 +121,16 @@ async function tx(mode, fn) {
     });
   } catch (e) { return null; }
 }
-export const savePending = (rec) => tx("readwrite", (s) => s.put(Object.assign({ at: Date.now() }, rec, { file: rec.file && (rec.file.uri || rec.file.size <= KEEP_FILE_MAX) ? rec.file : null })));
+// A big file is copied into browser storage a little later, so the copy doesn't compete with the trim preview
+// (copying hundreds of megabytes takes a while and slows everything else reading the file).
+const KEEP_NOW_MAX = 20 * 1024 * 1024;
+export const savePending = async (rec) => {
+  const keepFile = !!(rec.file && (rec.file.uri || rec.file.size <= KEEP_FILE_MAX));
+  const now = keepFile && (rec.file.uri || rec.file.size <= KEEP_NOW_MAX);
+  const out = await tx("readwrite", (s) => s.put(Object.assign({ at: Date.now() }, rec, { file: now ? rec.file : null })));
+  if (keepFile && !now) setTimeout(() => { updatePending(rec.uploadId, { file: rec.file }).catch(() => undefined); }, 15000);
+  return out;
+};
 export async function updatePending(uploadId, patch) {
   const cur = await tx("readonly", (s) => s.get(uploadId));
   if (cur) await tx("readwrite", (s) => s.put(Object.assign(cur, patch)));

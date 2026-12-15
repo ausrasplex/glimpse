@@ -1,7 +1,7 @@
 // Mash rendering: one encoded segment per clip, joined, then the music bed mixed in.
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ffmpeg } from "./ff";
+import { ffmpeg, sdrStill, SDR_TAGS, type Probe } from "./ff";
 import { h264 } from "./encode";
 import type { Shape } from "../shared/mash";
 import { stampLines } from "../shared/mash";
@@ -22,6 +22,7 @@ export type Segment = {
   date: string; note: string;
   musicTitle?: string | null;
   musicArtist?: string | null;
+  color?: Probe["color"]; // videos: HDR is turned into ordinary colour so it matches the other clips
 };
 
 /** fonts: the font file for the stamp and the song title, and the fallbacks (Inter first) for characters a font lacks. */
@@ -55,7 +56,13 @@ export async function renderSegment(o: RenderOpts, seg: Segment, i: number, dir:
   // The text PNG goes in as the last input; ov is its input number.
   let ov = 2;
   const enc = h264(o.gpu ?? null, o.crf, FPS);
-  const tail = (label: string) => (overlay ? `[${label}][${ov}:v]overlay=0:0:format=auto,format=yuv420p${enc.filter}[v]` : `[${label}]format=yuv420p${enc.filter}[v]`);
+  // An HDR clip becomes ordinary colour after it's been scaled to size (cheaper), before the text goes on.
+  const tm = seg.kind === "video" && seg.color ? sdrStill(seg.color) : "";
+  const tail = (label: string) => {
+    const pre = tm ? `[${label}]${tm.slice(0, -1)}[sdr];` : "";
+    const l = tm ? "sdr" : label;
+    return pre + (overlay ? `[${l}][${ov}:v]overlay=0:0:format=auto,format=yuv420p${enc.filter}[v]` : `[${l}]format=yuv420p${enc.filter}[v]`);
+  };
   let args: string[];
   if (seg.kind === "photo") {
     const z = seg.motion === "out" ? `1.12-0.12*on/${frames}` : seg.motion === "pan" ? "1.14" : seg.motion === "still" ? "1" : `1+0.12*on/${frames}`;
@@ -76,9 +83,15 @@ export async function renderSegment(o: RenderOpts, seg: Segment, i: number, dir:
     args.push("-filter_complex", fc + (useAudio ? ";[0:a]aresample=48000,aformat=channel_layouts=stereo,apad[a]" : ""), "-map", "[v]", "-map", useAudio ? "[a]" : "1:a");
   }
   // Audio stays uncompressed (PCM in a .mov) until the final mix, so it's only AAC-encoded once, at the preset's bitrate.
-  args.push("-frames:v", String(frames), "-t", dur, ...enc.video,
+  args.push("-frames:v", String(frames), "-t", dur, ...enc.video, ...SDR_TAGS,
     "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", "-video_track_timescale", "30000", "-f", "mov", out);
-  await ffmpeg([...enc.before, ...args], 20 * 60e3);
+  try { await ffmpeg([...enc.before, ...args], 20 * 60e3); }
+  catch (e) {
+    // If this ffmpeg can't tone-map, the clip in its own colours beats no mash.
+    if (!tm) throw e;
+    console.error("[mash] tone-mapping failed, clip left as it is:", (e as Error).message.slice(0, 200));
+    return renderSegment(o, { ...seg, color: undefined }, i, dir, out);
+  }
 }
 
 export async function concatSegments(files: string[], dir: string, out: string) {

@@ -72,15 +72,20 @@ export async function probe(file: string): Promise<Probe> {
 export const isHdr = (c: Probe["color"]) => c.transfer === "arib-std-b67" || c.transfer === "smpte2084";
 
 /**
- * Filters that turn an HDR frame into ordinary (SDR, BT.709) colour for a JPEG. A JPEG has no HDR colour tags, so
- * without this a still from an HDR video comes out washed out and off colour while the video itself looks right.
- * The input's tags are given explicitly so it works even if a step on the way dropped them. Empty for SDR video.
+ * Filters that turn HDR frames into ordinary (SDR, BT.709) colour, ending in a comma. Used for the playback copy, mash
+ * segments and stills: without it HDR comes out washed out wherever the HDR tags don't survive (a JPEG has none, and
+ * GPU encoding drops them). The input's tags are given explicitly, since they may be gone by the time frames get here.
+ * HLG and PQ are read with reference white at 203 nits (BT.2408), which keeps the picture's normal brightness and
+ * colour; only highlights above that are rolled off. Empty for SDR video.
  */
 export function sdrStill(c: Probe["color"]): string {
   if (!isHdr(c)) return "";
   const tin = c.transfer!, pin = c.primaries || "bt2020", min = c.space === "bt2020c" ? "bt2020c" : "bt2020nc";
-  return `zscale=tin=${tin}:pin=${pin}:min=${min}:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,`;
+  return `zscale=tin=${tin}:pin=${pin}:min=${min}:t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:param=0.8:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,`;
 }
+
+/** Output options that label a video as ordinary BT.709 colour, so players don't have to guess. */
+export const SDR_TAGS = ["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"];
 
 export const orientOf = (w: number, h: number) => (!w || !h ? "portrait" : Math.abs(w - h) / Math.max(w, h) < 0.08 ? "square" : w > h ? "landscape" : "portrait");
 

@@ -10,7 +10,7 @@ import { downloadTo, putFile, keys, putStream } from "../server/storage";
 import { getSettings } from "../server/settings";
 import { decrypt } from "../server/crypto";
 import { env } from "../server/env";
-import { ffmpeg, ffmpegProgress, probe, orientOf, run, gpuFor, noteEncoder, sdrStill, type Probe } from "./ff";
+import { ffmpeg, ffmpegProgress, probe, orientOf, run, gpuFor, noteEncoder, sdrStill, isHdr, SDR_TAGS, type Probe } from "./ff";
 import { h264, withGpu } from "./encode";
 import { takenDayFrom } from "../shared/dates";
 import { embeddedVideoAt } from "../shared/media";
@@ -127,6 +127,26 @@ export async function makePoster(mediaId: string) {
   }
 }
 
+/**
+ * A clip made before HDR was handled (no poster time recorded): if it's HDR, make its playback copy, poster and strip
+ * again in ordinary colour; otherwise just redo its poster at the trim's start. Runs once per clip.
+ */
+export async function recolour(mediaId: string) {
+  const m = await db.query.media.findFirst({ where: eq(schema.media.id, mediaId) });
+  if (!m || m.kind !== "video" || m.status !== "READY" || m.posterAt != null || !m.originalKey) return;
+  const dir = await tmpDir("recolour-" + mediaId);
+  let hdr = false;
+  try {
+    const orig = join(dir, "original" + ((m.originalKey.match(/\.[a-z0-9]+$/i) || [".mp4"])[0]));
+    await downloadTo(m.originalKey, orig);
+    hdr = isHdr((await probe(orig)).color);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+  if (hdr) return processMedia(mediaId);
+  return makePoster(mediaId);
+}
+
 export async function processMedia(mediaId: string) {
   const m = await db.query.media.findFirst({ where: eq(schema.media.id, mediaId) });
   if (!m || !m.originalKey) return;
@@ -164,25 +184,33 @@ export async function processMedia(mediaId: string) {
     const short = s.playback === "1080" ? 1080 : 720;
     const playback = join(dir, "playback.mp4");
     // Playback copy: H.264/AAC that every browser plays. ffmpeg applies the rotation tag itself.
-    await withGpu(await gpuFor("playback", s.gpu), (device) => {
+    // HDR becomes ordinary colour here, after scaling down (cheaper), so the copy, its poster and filmstrip look right
+    // everywhere, GPU encoding included (it drops HDR tags, which left the colours washed out).
+    const encode = async (tm: string) => withGpu(await gpuFor("playback", s.gpu), (device) => {
       const enc = h264(device, 24, 30);
       noteEncoder(mediaId, device);
       return ffmpegProgress([
         ...enc.before, "-i", orig, "-map", "0:v:0", "-map", "0:a:0?",
-        "-vf", `scale='if(gt(iw,ih),-2,min(${short},iw))':'if(gt(iw,ih),min(${short},ih),-2)',format=yuv420p${enc.filter}`,
-        ...enc.video,
+        "-vf", `scale='if(gt(iw,ih),-2,min(${short},iw))':'if(gt(iw,ih),min(${short},ih),-2)',${tm}format=yuv420p${enc.filter}`,
+        ...enc.video, ...(tm ? SDR_TAGS : []),
         "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-movflags", "+faststart", playback
       ], p.duration, (done) => { setMedia(mediaId, { progress: Math.round(5 + done * 65) }).catch(() => undefined); }, 60 * 60e3);
     });
+    let pc = p.color; // the playback copy's colour
+    const tm = sdrStill(p.color);
+    if (tm) {
+      try { await encode(tm); pc = { transfer: "bt709", primaries: "bt709", space: "bt709" }; }
+      catch (e) { console.error("[media] tone-mapping failed, keeping HDR colour:", (e as Error).message.slice(0, 200)); await encode(""); }
+    } else await encode("");
     await setMedia(mediaId, { progress: 70 });
-    // Stills from the playback copy, which keeps the original's colour tags: HDR is tone-mapped for the JPEGs.
+    // Stills from the playback copy (still HDR only if tone-mapping wasn't possible above; then the stills try again).
     const poster = join(dir, "poster.jpg");
     const at = await posterTime(mediaId, p.duration);
-    await posterOf(playback, at, poster, p.color);
+    await posterOf(playback, at, poster, pc);
     // Frame strip for the trimmer: 20 frames side by side, evenly spread.
     const strip = join(dir, "strip.jpg");
     const fps = Math.max(0.05, STRIP_FRAMES / Math.max(0.5, p.duration));
-    await still((tm) => ["-i", playback, "-vf", `fps=${fps.toFixed(4)},${tm}scale=-2:120,crop='min(iw,96)':120,tile=${STRIP_FRAMES}x1`, "-frames:v", "1", "-q:v", "5", strip], p.color);
+    await still((tm) => ["-i", playback, "-vf", `fps=${fps.toFixed(4)},${tm}scale=-2:120,crop='min(iw,96)':120,tile=${STRIP_FRAMES}x1`, "-frames:v", "1", "-q:v", "5", strip], pc);
     const pk = keys.mediaPlayback(m.ownerId, m.id), ok = keys.mediaPoster(m.ownerId, m.id), sk = keys.mediaStrip(m.ownerId, m.id);
     await putFile(pk, playback, "video/mp4");
     await putFile(ok, poster, "image/jpeg");

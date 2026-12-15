@@ -49,16 +49,16 @@ export async function renderMash(mashId: string) {
     const fonts = { stamp: await fontFor(stamp.font), label: await fontFor(label.font), fallbacks: [base, fallbackNotes()] };
 
     // Fetch each source once (originals render best).
-    const local: Record<string, { file: string; hasAudio: boolean; duration: number }> = {};
+    const local: Record<string, { file: string; hasAudio: boolean; duration: number; color?: Segment["color"] }> = {};
     for (const md of ms) {
       if (!usable.find((e) => e.mediaId === md.id)) continue;
       const key = md.kind === "photo" ? md.posterKey : md.originalKey;
       if (!key) continue;
       const f = join(dir, md.id + (md.kind === "photo" ? ".jpg" : (key.match(/\.[a-z0-9]+$/i) || [".mp4"])[0]));
       await downloadTo(key, f);
-      let hasAudio = false, duration = md.duration;
-      if (md.kind === "video") { const p = await probe(f); hasAudio = p.hasAudio; duration = p.duration || md.duration; }
-      local[md.id] = { file: f, hasAudio, duration };
+      let hasAudio = false, duration = md.duration, color: Segment["color"];
+      if (md.kind === "video") { const p = await probe(f); hasAudio = p.hasAudio; duration = p.duration || md.duration; color = p.color; }
+      local[md.id] = { file: f, hasAudio, duration, color };
     }
     await setMash(mashId, { progress: 8 });
 
@@ -79,7 +79,7 @@ export async function renderMash(mashId: string) {
       const target = segmentLen({ len, start, end, duration: src.duration, photo }, effective, bpm);
       const win = photo ? { start: 0, len: target } : extendWindow(start, len, target, src.duration);
       const cur = musicOn && st.musicLabel !== false ? titles.find((x) => at >= x.from && at < x.to) || (st.whenEnds === "loop" ? titles[0] : null) : null;
-      segs.push({ kind: photo ? "photo" : "video", file: src.file, start: win.start, len: Math.max(0.2, Math.min(win.len, target)), orient: md.orient as Segment["orient"], hasAudio: src.hasAudio, muted: e.muted, motion: md.motion, date: e.date, note: e.note, musicTitle: cur ? cur.title : null, musicArtist: cur ? cur.artist : null });
+      segs.push({ kind: photo ? "photo" : "video", file: src.file, start: win.start, len: Math.max(0.2, Math.min(win.len, target)), orient: md.orient as Segment["orient"], hasAudio: src.hasAudio, muted: e.muted, motion: md.motion, date: e.date, note: e.note, musicTitle: cur ? cur.title : null, musicArtist: cur ? cur.artist : null, color: src.color });
       at += target;
     }
 
