@@ -75,13 +75,14 @@ export const isHdr = (c: Probe["color"]) => c.transfer === "arib-std-b67" || c.t
  * Filters that turn HDR frames into ordinary (SDR, BT.709) colour, ending in a comma. Used for the playback copy, mash
  * segments and stills: without it HDR comes out washed out wherever the HDR tags don't survive (a JPEG has none, and
  * GPU encoding drops them). The input's tags are given explicitly, since they may be gone by the time frames get here.
- * HLG and PQ are read with reference white at 203 nits (BT.2408), which keeps the picture's normal brightness and
- * colour; only highlights above that are rolled off. Empty for SDR video.
+ * Use 203 nits as reference white (BT.2408). Empty for SDR video.
  */
 export function sdrStill(c: Probe["color"]): string {
   if (!isHdr(c)) return "";
   const tin = c.transfer!, pin = c.primaries || "bt2020", min = c.space === "bt2020c" ? "bt2020c" : "bt2020nc";
-  return `zscale=tin=${tin}:pin=${pin}:min=${min}:t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:param=0.8:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,`;
+  // Roll off HLG highlights earlier and soften intense colours near white to avoid a saturated glow.
+  const curve = tin === "arib-std-b67" ? "param=0.3:desat=2" : "param=0.8:desat=0";
+  return `zscale=tin=${tin}:pin=${pin}:min=${min}:t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:${curve},zscale=t=bt709:m=bt709:r=tv,format=yuv420p,`;
 }
 
 /** Output options that label a video as ordinary BT.709 colour, so players don't have to guess. */
