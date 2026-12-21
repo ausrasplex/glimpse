@@ -243,6 +243,52 @@ function ImmichAdmin() {
   );
 }
 
+const maintenanceTasks = [
+  { mode: "hdr", title: "Reprocess HDR videos", detail: "Check each original and rebuild playback, posters and filmstrips for HDR videos only." },
+  { mode: "videos", title: "Reprocess all videos", detail: "Rebuild playback, posters and filmstrips for all ready videos using the current settings." },
+  { mode: "thumbnails", title: "Regenerate thumbnails", detail: "Rebuild video posters and filmstrips from existing playback copies without re-encoding video." },
+  { mode: "retry", title: "Retry failed items", detail: "Retry failed photos and videos with saved originals. Incomplete uploads without a source are skipped." }
+];
+
+function MediaMaintenance({ task, online }) {
+  const { act } = useApp();
+  const [choice, setChoice] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const done = task ? task.updated + task.skipped + task.failed : 0;
+  const submit = async () => {
+    if (busy || !choice) return;
+    setBusy(true);
+    setChoice(null);
+    try {
+      if (choice.run) await act("adminCancelMaintenance", { run: choice.run });
+      else await act("adminStartMaintenance", { mode: choice.mode });
+    } catch { /* act shows the error */ }
+    finally { setBusy(false); }
+  };
+  return (
+    <Inset>
+      <span className="sec">Media maintenance</span>
+      <span className="small muted">Applies to everyone on this server. New uploads take priority. Originals, trims and saved mashes stay unchanged.</span>
+      {task && (
+        <div className="stack gap6" role="status">
+          <strong style={{ fontSize: 14 }}>{maintenanceTasks.find(t => t.mode === task.mode)?.title} · {task.state}</strong>
+          <progress aria-label="Media checked" value={done} max={task.total || 1} style={{ width: "100%", accentColor: "var(--accent)" }} />
+          <span className="small">{done} of {task.total} checked · {task.updated} updated · {task.skipped} skipped · {task.failed} failed</span>
+          {task.failed > 0 && <span className="small muted">Check the worker log for details. Run the same task again after fixing the problem.</span>}
+          {task.active && <button className="btn sm ghost" disabled={busy || task.stopping} onClick={() => setChoice({ run: task.run })}>{task.stopping ? "Stopping after current item…" : "Cancel maintenance"}</button>}
+        </div>
+      )}
+      {!task?.active && maintenanceTasks.map(t => (
+        <button className="btn sm ghost" key={t.mode} disabled={busy || !online} onClick={() => setChoice(t)}>{t.title}</button>
+      ))}
+      <Confirm open={!!choice} onClose={() => setChoice(null)} onConfirm={submit}
+        title={choice?.run ? "Stop maintenance?" : choice?.title + "?"}
+        body={choice?.run ? "The current item will finish. Completed changes will be kept." : choice?.detail + " This runs across the server and may take a while."}
+        confirm={choice?.run ? "Stop" : "Start"} cancel={choice?.run ? "Keep running" : "Cancel"} />
+    </Inset>
+  );
+}
+
 function AdminSettings({ initialOpen }) {
   const { db, act, local, actSoon, me, toast } = useApp();
   const [open, setOpen] = useState(initialOpen || null);
@@ -302,7 +348,7 @@ function AdminSettings({ initialOpen }) {
           </div>
         ) : null}
       </Acc>
-      <Acc id="render" open={open} setOpen={setOpen} icon="mash" title="Rendering" sub={(jobs ? jobs + " in queue" : "Idle") + " · " + (admin.worker && admin.worker.ok ? "worker running" : "worker not running")}>
+      <Acc id="render" open={open} setOpen={setOpen} icon="mash" title="Rendering" sub={(admin.maintenance?.active ? "Maintenance" : jobs ? jobs + " in queue" : "Idle") + " · " + (admin.worker && admin.worker.ok ? "worker running" : "worker not running")}>
         {admin.worker && !admin.worker.ok ? <span style={{ padding: "10px 12px", borderRadius: 10, background: "rgba(224,120,110,0.1)", border: "1px solid rgba(224,120,110,0.35)", fontSize: 12, color: "#F0A49C", lineHeight: 1.4 }}>The render worker isn't running, so uploads and mashes will wait. Check the container log, and that GLIMPSE_WORKER is true.</span> : null}
         <div className="hrow between gap12"><span className="stack gap2"><span style={{ fontSize: 13.5, fontWeight: 600 }}>Renders at once</span><span className="small muted">More = faster queue, busier server</span></span><Stepper value={srv.concurrency} min={1} max={4} label="renders at once" onChange={(v) => setSrv({ concurrency: v }, 400)} /></div>
         <div className="stack gap6"><span className="sec">Playback copies</span><Opts value={srv.playback || "720"} onChange={(v) => setSrv({ playback: v })} options={[{ id: "720", label: "720p" }, { id: "1080", label: "1080p" }]} /><span className="small muted" style={{ lineHeight: 1.4 }}>Every upload gets a small H.264 copy so it plays in any browser, including iPhone HEVC videos. Originals are kept untouched for mashes. Adds about {srv.playback === "1080" ? "25" : "10"}% to clip storage.</span></div>
@@ -315,6 +361,7 @@ function AdminSettings({ initialOpen }) {
           <span className="small muted" style={{ lineHeight: 1.4 }}>Much faster when the server has a GPU. Mashes can look slightly softer than on the CPU, so they're a separate choice. If the GPU fails on a video, the CPU takes over.</span>
         </div>
         <div className="hrow gap10" style={{ padding: "10px 12px", borderRadius: 11, background: "#161513", border: "1px solid var(--line-soft)" }}><Icon name="cpu" size={18} color={admin.worker && admin.worker.gpu ? "var(--ok)" : "var(--muted)"} /><span className="stack gap2" style={{ flex: 1, minWidth: 0 }}><span style={{ fontSize: 13, fontWeight: 600 }}>{admin.worker && admin.worker.gpu ? "GPU ready" : "Using the CPU"}</span><span className="tiny muted" style={{ lineHeight: 1.4, overflowWrap: "anywhere" }}>{admin.worker && admin.worker.ffmpeg ? admin.worker.ffmpeg : "FFmpeg"}{admin.worker && admin.worker.gpuNote ? " · " + admin.worker.gpuNote : ""}</span></span></div>
+        <MediaMaintenance task={admin.maintenance} online={admin.worker?.ok} />
         <div className="stack gap6">
           <span className="sec">Queue</span>
           {queue.map((j, i) => {

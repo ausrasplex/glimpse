@@ -127,6 +127,17 @@ Video work runs on the CPU unless a GPU is available. To use an AMD GPU, pass `/
 
 The worker tests the GPU when it starts. **Settings › Rendering** shows the result and sets what uses it: off, playback copies (the default), or playback copies and mashes. If the GPU fails on a video, that video is redone on the CPU.
 
+### Media maintenance
+
+Admins can open **Settings › Rendering › Media maintenance** to run one task at a time across the server. Update both the app and worker before starting a task.
+
+- **Reprocess HDR videos** checks the original of each ready video and rebuilds playback, posters and filmstrips for HLG and PQ footage. Use this after a tone mapping update. Checking originals on S3 can involve substantial downloads.
+- **Reprocess all videos** rebuilds the same files for every ready video using the current playback settings.
+- **Regenerate thumbnails** uses existing playback copies to refresh video posters and filmstrips without encoding the video again.
+- **Retry failed items** tries failed videos and photos with saved originals. Uploads without a saved source need to be uploaded again.
+
+Progress counts items checked, including skipped and failed items. New uploads take priority between items. Cancelling lets the current item finish and keeps completed changes. Check the worker log for failures. Existing playback stays available during a rebuild. Original files, trims, dates, project entries and previously rendered mashes are unchanged. Render a new mash to apply updated colours to an export.
+
 ## Development
 
 ```sh

@@ -2,6 +2,7 @@
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { db, schema } from "./db";
 import { getSettings, publicSettings } from "./settings";
+import { maintenanceStatus } from "./maintenance";
 import { ms } from "./core";
 import { dayKeyInTz } from "../shared/dates";
 
@@ -10,12 +11,16 @@ const avatarUrl = (u: { id: string; avatarKey: string | null }) => (u.avatarKey 
 
 export function mediaOut(m: typeof schema.media.$inferSelect, mine: boolean) {
   // The poster's URL changes with the frame it shows (it's cached for a day), and while the file is still being prepared.
+  const version = (key: string, query = "") => {
+    const revision = key.match(/\/([a-zA-Z0-9]+)-(?:poster|strip|playback)\./)?.[1];
+    return revision ? query + (query ? "&" : "?") + "v=" + revision : query;
+  };
   const v = m.status !== "READY" ? "?s=" + m.status : m.posterAt != null ? "?t=" + m.posterAt.toFixed(2) : "";
   return {
     id: m.id, ownerId: m.ownerId, kind: m.kind, status: m.status, progress: m.progress, error: m.error,
-    thumb: m.posterKey ? `/api/files/media/${m.id}/poster${v}` : null,
-    src: m.kind === "video" && m.playbackKey ? `/api/files/media/${m.id}/playback` : null,
-    strip: m.stripKey ? `/api/files/media/${m.id}/strip` : null,
+    thumb: m.posterKey ? `/api/files/media/${m.id}/poster${version(m.posterKey, v)}` : null,
+    src: m.kind === "video" && m.playbackKey ? `/api/files/media/${m.id}/playback${version(m.playbackKey)}` : null,
+    strip: m.stripKey ? `/api/files/media/${m.id}/strip${version(m.stripKey)}` : null,
     duration: m.duration, clipStart: m.clipStart, clipEnd: m.clipEnd, orient: m.orient, motion: m.motion,
     converted: m.converted ? m.codec || "original" : null, immichId: m.immichAssetId,
     width: m.width, height: m.height, size: mine ? m.size + m.derivedSize : 0, createdAt: ms(m.createdAt),
@@ -184,6 +189,7 @@ async function adminData(meId: string) {
   try { const { storageInfo } = await import("./storage"); mediaFree = (await storageInfo()).free; } catch { mediaFree = null; }
   const [imm] = await db.select({ n: sql<number>`count(*)::int` }).from(schema.users).where(sql`${schema.users.immichKeyEnc} is not null`);
   return {
+    maintenance: await maintenanceStatus().catch(() => null),
     usage, totals, worker, dataFree, mediaFree, immichConnected: imm?.n ?? 0,
     queue: q.map((x) => {
       const shown = open || x.ownerId === meId;

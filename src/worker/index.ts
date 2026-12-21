@@ -1,3 +1,4 @@
+import { maintain } from "./maintenance";
 // The Glimpse worker: consumes BullMQ jobs and runs scheduled tasks.
 import { Worker, type Job } from "bullmq";
 import { redis, Q } from "../server/queue";
@@ -21,7 +22,8 @@ async function main() {
   const gpu = await gpuInfo();
   log("starting ·", ff, "·", gpu.note);
 
-  const media = new Worker(Q.media, async (job: Job) => {
+  const media = new Worker(Q.media, async (job: Job, token) => {
+    if (job.name === "maintenance") return maintain(job, token);
     if (job.name === "immich") return importImmich(job.data.mediaId, job.data.userId, job.data.assetId);
     if (job.name === "poster") return makePoster(job.data.mediaId);
     if (job.name === "recolour") return recolour(job.data.mediaId);

@@ -5,10 +5,12 @@ import * as projects from "./projects";
 import * as mash from "./mash";
 import * as profile from "./profile";
 import * as people from "./people";
+import { adminStartMaintenance, adminCancelMaintenance } from "../maintenance";
 import type { Action } from "./types";
 
 const pick = (m: Record<string, unknown>) => Object.fromEntries(Object.entries(m).filter(([, v]) => typeof v === "function")) as Record<string, Action>;
 export const actions: Record<string, Action> = {
+  adminStartMaintenance, adminCancelMaintenance,
   ...pick(notifications), ...pick(entries), ...pick(projects), ...pick(mash), ...pick(profile), ...pick(people)
 };
 // Helpers exported from those modules that aren't callable actions.
