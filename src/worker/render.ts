@@ -2,6 +2,8 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ffmpeg, sdrStill, SDR_TAGS, type Probe } from "./ff";
+import { env } from "../server/env";
+import { segments, segmentKey } from "./cache";
 import { h264 } from "./encode";
 import type { Shape } from "../shared/mash";
 import { stampLines } from "../shared/mash";
@@ -49,7 +51,7 @@ export async function textOverlay(o: RenderOpts, seg: Segment, i: number, dir: s
 }
 
 // Encode one clip or photo into a uniform segment (H.264, W×H, 30 fps, AAC 48k stereo).
-export async function renderSegment(o: RenderOpts, seg: Segment, i: number, dir: string, out: string) {
+export async function renderSegment(o: RenderOpts, seg: Segment, i: number, dir: string, out: string): Promise<boolean> {
   const overlay = await textOverlay(o, seg, i, dir);
   const frames = Math.max(1, Math.round(seg.len * FPS));
   const dur = (frames / FPS).toFixed(3);
@@ -85,13 +87,19 @@ export async function renderSegment(o: RenderOpts, seg: Segment, i: number, dir:
   // Audio stays uncompressed (PCM in a .mov) until the final mix, so it's only AAC-encoded once, at the preset's bitrate.
   args.push("-frames:v", String(frames), "-t", dur, ...enc.video, ...SDR_TAGS,
     "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", "-video_track_timescale", "30000", "-f", "mov", out);
-  try { await ffmpeg([...enc.before, ...args], 20 * 60e3); }
+  const command = [...enc.before, ...args];
+  const key = segments.limit && env.storage === "local"
+    ? await segmentKey(seg.file, overlay, out, command).catch(() => null) : null;
+  if (key && await segments.restore(key, out)) return true;
+  try { await ffmpeg(command, 20 * 60e3); }
   catch (e) {
     // If this ffmpeg can't tone-map, the clip in its own colours beats no mash.
     if (!tm) throw e;
     console.error("[mash] tone-mapping failed, clip left as it is:", (e as Error).message.slice(0, 200));
     return renderSegment(o, { ...seg, color: undefined }, i, dir, out);
   }
+  if (key) await segments.save(key, out);
+  return false;
 }
 
 export async function concatSegments(files: string[], dir: string, out: string) {

@@ -8,12 +8,14 @@ import { and, eq, sql } from "drizzle-orm";
 import { db, schema } from "../server/db";
 import { id } from "../server/ids";
 import type { Mode } from "../server/maintenance";
-import { deleteKeys, downloadTo, putFile, keys, putStream } from "../server/storage";
+import { probeOriginal } from "./cache";
+import { timer, together } from "./performance";
+import { deleteKeys, mediaInput, putFile, keys, putStream } from "../server/storage";
 import { getSettings } from "../server/settings";
 import { decrypt } from "../server/crypto";
 import { env } from "../server/env";
 import { ffmpeg, ffmpegProgress, probe, orientOf, run, gpuFor, noteEncoder, sdrStill, isHdr, SDR_TAGS, type Probe } from "./ff";
-import { h264, withGpu } from "./encode";
+import { h264, playbackInput, withGpu } from "./encode";
 import { takenDayFrom } from "../shared/dates";
 import { embeddedVideoAt } from "../shared/media";
 
@@ -69,8 +71,7 @@ export async function motionVideo(mediaId: string, fromId: string) {
   const dir = await tmpDir("motion-" + mediaId);
   try {
     const ext = (f.originalKey.match(/\.[a-z0-9]+$/i) || [".jpg"])[0];
-    const orig = join(dir, "photo" + ext);
-    await downloadTo(f.originalKey, orig);
+    const orig = await mediaInput(f.originalKey, join(dir, "photo" + ext));
     const buf = await readFile(orig);
     const out = join(dir, "original.mp4");
     await writeFile(out, buf.subarray(Number(src.slice(9))));
@@ -116,8 +117,7 @@ export async function makePoster(mediaId: string) {
   if (m.posterKey && m.posterAt != null && Math.abs(m.posterAt - at) < 0.005) return;
   const dir = await tmpDir("poster-" + mediaId);
   try {
-    const playback = join(dir, "playback.mp4");
-    await downloadTo(m.playbackKey, playback);
+    const playback = await mediaInput(m.playbackKey, join(dir, "playback.mp4"));
     const p = await probe(playback);
     const poster = join(dir, "poster.jpg");
     await posterOf(playback, at, poster, p.color);
@@ -141,9 +141,9 @@ export async function recolour(mediaId: string) {
   const dir = await tmpDir("recolour-" + mediaId);
   let hdr = false;
   try {
-    const orig = join(dir, "original" + ((m.originalKey.match(/\.[a-z0-9]+$/i) || [".mp4"])[0]));
-    await downloadTo(m.originalKey, orig);
-    hdr = isHdr((await probe(orig)).color);
+    const ext = m.originalKey.match(/\.[a-z0-9]+$/i)?.[0] || ".mp4";
+    const orig = await mediaInput(m.originalKey, join(dir, "original" + ext));
+    hdr = isHdr((await probeOriginal(orig)).color);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -192,12 +192,13 @@ export async function processMedia(mediaId: string, mode?: Mode) {
   const source = thumbnails ? m.playbackKey : m.originalKey;
   if (!source) return "skipped";
   const s = await getSettings();
+  const clock = timer(mode || m.kind);
   const dir = await tmpDir((mode ? "maintenance-" + id() : "media-" + mediaId));
   try {
     if (!mode) await setMedia(mediaId, { status: "PROCESSING", progress: 5, error: null });
     const ext = (source.match(/\.[a-z0-9]+$/i) || [".bin"])[0];
-    const orig = join(dir, "original" + ext);
-    await downloadTo(source, orig);
+    const orig = await mediaInput(source, join(dir, "original" + ext));
+    clock.mark("inputMs");
     if (!mode) await setMedia(mediaId, { progress: 20 });
 
     if (m.kind === "photo") {
@@ -220,7 +221,8 @@ export async function processMedia(mediaId: string, mode?: Mode) {
       return;
     }
 
-    const p = await probe(orig);
+    const p = thumbnails ? await probe(orig) : await probeOriginal(orig);
+    clock.mark("probeMs");
     if (!p.vcodec || p.duration <= 0) throw new Error("This file doesn't contain a video Glimpse can read.");
     if (mode === "hdr" && !isHdr(p.color)) return "skipped";
     const short = s.playback === "1080" ? 1080 : 720;
@@ -233,12 +235,12 @@ export async function processMedia(mediaId: string, mode?: Mode) {
       const encode = async (tm: string) => withGpu(await gpuFor("playback", s.gpu), (device) => {
         const enc = h264(device, 24, 30);
         noteEncoder(mediaId, device);
-        return ffmpegProgress([
-          ...enc.before, "-i", orig, "-map", "0:v:0", "-map", "0:a:0?",
+        return playbackInput(device, p.vcodec, before => ffmpegProgress([
+          ...before, "-i", orig, "-map", "0:v:0", "-map", "0:a:0?",
           "-vf", `scale='if(gt(iw,ih),-2,min(${short},iw))':'if(gt(iw,ih),min(${short},ih),-2)',${tm}format=yuv420p${enc.filter}`,
           ...enc.video, ...(tm ? SDR_TAGS : []),
           "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-movflags", "+faststart", playback
-        ], p.duration, (done) => { if (!mode) setMedia(mediaId, { progress: Math.round(5 + done * 65) }).catch(() => undefined); }, 60 * 60e3);
+        ], p.duration, (done) => { if (!mode) setMedia(mediaId, { progress: Math.round(5 + done * 65) }).catch(() => undefined); }, 60 * 60e3));
       });
       const tm = sdrStill(p.color);
       if (tm) {
@@ -246,15 +248,20 @@ export async function processMedia(mediaId: string, mode?: Mode) {
         catch (e) { if (mode) throw e; console.error("[media] tone-mapping failed, keeping HDR colour:", (e as Error).message.slice(0, 200)); await encode(""); }
       } else await encode("");
     }
+    clock.mark("encodeMs");
     if (!mode) await setMedia(mediaId, { progress: 70 });
     // Stills from the playback copy (still HDR only if tone-mapping wasn't possible above; then the stills try again).
     const poster = join(dir, "poster.jpg");
     const at = await posterTime(mediaId, p.duration);
-    await posterOf(playback, at, poster, pc);
+    // Both reads are independent. Wait for both before deleting scratch files on errors.
     // Frame strip for the trimmer: 20 frames side by side, evenly spread.
     const strip = join(dir, "strip.jpg");
     const fps = Math.max(0.05, STRIP_FRAMES / Math.max(0.5, p.duration));
-    await still((tm) => ["-i", playback, "-vf", `fps=${fps.toFixed(4)},${tm}scale=-2:120,crop='min(iw,96)':120,tile=${STRIP_FRAMES}x1`, "-frames:v", "1", "-q:v", "5", strip], pc);
+    await together([
+      posterOf(playback, at, poster, pc),
+      still((tm) => ["-i", playback, "-vf", `fps=${fps.toFixed(4)},${tm}scale=-2:120,crop='min(iw,96)':120,tile=${STRIP_FRAMES}x1`, "-frames:v", "1", "-q:v", "5", strip], pc)
+    ]);
+    clock.mark("previewsMs");
     if (rebuild) return await publishVideo(m, playback, poster, strip, at, thumbnails);
     const pk = keys.mediaPlayback(m.ownerId, m.id), ok = keys.mediaPoster(m.ownerId, m.id), sk = keys.mediaStrip(m.ownerId, m.id);
     await putFile(pk, playback, "video/mp4");
@@ -275,6 +282,7 @@ export async function processMedia(mediaId: string, mode?: Mode) {
     console.error("[media]", mediaId, (e as Error).message);
     await setMedia(mediaId, { status: "FAILED", error: "Couldn't process this file. " + (e as Error).message.slice(0, 300) });
   } finally {
+    clock.finish({ storage: env.storage, bytes: m.size });
     await rm(dir, { recursive: true, force: true });
   }
 }
