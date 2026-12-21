@@ -1,11 +1,13 @@
 name: Android app
 
-# Push a tag like app-v0.2.0 (matching mobile/package.json's version) to build a signed APK and publish it as a
-# GitHub Release. The app's "Check for updates" reads these releases. Server images use v* tags (docker.yml).
+# One-time ChatGPT release branch. Build and tag the same reviewed main commit.
 on:
   push:
-    tags: ["app-v*.*.*"]
-  workflow_dispatch:
+    branches: ["chatgpt/release-android-0.2.4"]
+    paths: [".github/workflows/android.yml"]
+
+env:
+  SOURCE: "cbbc2825d707087d7074e0ed72088007cfdca30d"
 
 permissions:
   contents: write
@@ -13,8 +15,12 @@ permissions:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -44,9 +50,8 @@ jobs:
         run: |
           v=$(node -p "require('./mobile/package.json').version")
           echo "version=$v" >> "$GITHUB_OUTPUT"
-          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "app-v$v" ]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} doesn't match mobile/package.json (app-v$v)"; exit 1
-          fi
+          test "$v" = "0.2.4"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
 
       # The app bundles the website's interface (src/client), so it needs the main project's packages too.
       - run: npm ci
@@ -78,13 +83,20 @@ jobs:
           mkdir -p out
           cp mobile/android/app/build/outputs/apk/release/app-release.apk "out/glimpse-$v.apk"
           (cd out && sha256sum "glimpse-$v.apk" > "glimpse-$v.apk.sha256")
-          { cat mobile/RELEASE_NOTES.md; echo; echo "SHA-256: \`$(cut -d' ' -f1 out/glimpse-$v.apk.sha256)\`"; } > out/notes.md
+          cat > out/notes.md <<'NOTES'
+          - Admins can reprocess HDR videos, rebuild playback copies, regenerate thumbnails and retry failed items in Settings → Rendering → Media maintenance.
+          - Track progress and cancel between items while new uploads take priority.
+          - Update your Glimpse server for the new controls and improved highlight handling in HLG footage. Reprocess existing HDR videos to refresh their playback copies.
+          NOTES
+          echo >> out/notes.md
+          echo "SHA-256: $(cut -d' ' -f1 out/glimpse-$v.apk.sha256)" >> out/notes.md
 
-      - uses: softprops/action-gh-release@v2
-        if: github.ref_type == 'tag'
-        with:
-          name: Glimpse for Android ${{ steps.version.outputs.version }}
-          body_path: out/notes.md
-          files: |
-            out/glimpse-${{ steps.version.outputs.version }}.apk
-            out/glimpse-${{ steps.version.outputs.version }}.apk.sha256
+      - name: Publish Glimpse for Android 0.2.4
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          sha256sum -c glimpse-0.2.4.apk.sha256
+          gh release create app-v0.2.4 --repo "$GITHUB_REPOSITORY" --target "$SOURCE" \
+            --title "Glimpse for Android 0.2.4" --notes-file notes.md \
+            glimpse-0.2.4.apk glimpse-0.2.4.apk.sha256
