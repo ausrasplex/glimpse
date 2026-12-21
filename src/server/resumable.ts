@@ -1,3 +1,4 @@
+import { activity, diagnosis } from "./processingLog";
 // Resumable media uploads: the file arrives in pieces, so an interrupted upload continues where it stopped.
 // Pieces collect in DATA_DIR/uploads/<id>.part beside a small <id>.json, then the whole file moves into storage.
 import { appendFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -50,6 +51,7 @@ export async function startUpload(userId: string, name: string, type: string, si
   const s: Session = { id: randomBytes(18).toString("base64url"), userId, mediaId: mid, kind: k!.kind, type: k!.type, name, size, key, at: Date.now() };
   await mkdir(uploadsDir(), { recursive: true });
   await writeFile(paths(s.id).meta, JSON.stringify(s));
+  await activity(mid, "upload", s.at).begin();
   return { uploadId: s.id, mediaId: mid, kind: s.kind, received: 0, chunk: CHUNK };
 }
 
@@ -63,7 +65,17 @@ export async function uploadStatus(userId: string, uid: string) {
 export async function addPiece(userId: string, uid: string, offset: number, piece: Buffer) {
   const s = await load(uid, userId);
   if (s.done) return { mediaId: s.mediaId, received: s.size, done: true, kind: s.kind };
-  const p = paths(uid);
+  const event = activity(s.mediaId, "upload", s.at);
+  try {
+    return await appendPiece(s, offset, piece, event);
+  } catch (error) {
+    await event.finish("failed", { error: diagnosis(error) });
+    throw error;
+  }
+}
+
+async function appendPiece(s: Session, offset: number, piece: Buffer, event: ReturnType<typeof activity>) {
+  const p = paths(s.id);
   const have = await received(p.part);
   if (offset !== have || !piece.length) return { mediaId: s.mediaId, received: have, done: false };
   if (piece.length > MAX_PIECE || have + piece.length > s.size) fail(413, "That piece doesn't fit the file.");
@@ -87,6 +99,7 @@ export async function addPiece(userId: string, uid: string, offset: number, piec
   // Keep a small marker, so a client that missed this reply learns the upload finished.
   await writeFile(p.meta, JSON.stringify({ ...s, done: true })); await rm(p.part, { force: true });
   await enqueue.processMedia(s.mediaId);
+  await event.finish("success", { bytes: s.size, sessionMs: assembled - s.at, finaliseMs: Date.now() - assembled });
   if (process.env.GLIMPSE_TIMINGS === "true") console.log("[timing]", JSON.stringify({
     kind: "upload", bytes: s.size, sessionMs: assembled - s.at, finaliseMs: Date.now() - assembled
   }));

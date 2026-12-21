@@ -22,6 +22,7 @@ export function timer(kind: string) {
       timings[stage] = Math.round(now - last);
       last = now;
     },
+    snapshot() { return { ...timings, totalMs: Math.round(performance.now() - start) }; },
     finish(info: Record<string, number | string | boolean> = {}) {
       if (process.env.GLIMPSE_TIMINGS === "true") {
         console.log("[timing]", JSON.stringify({ kind, ...info, ...timings, totalMs: Math.round(performance.now() - start) }));

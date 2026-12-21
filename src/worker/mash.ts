@@ -1,3 +1,4 @@
+import { activity, diagnosis, type Outcome } from "../server/processingLog";
 // Turns a queued mash into a video: fetch sources, render segments, join, add music, upload.
 import { join } from "node:path";
 import { rm, stat } from "node:fs/promises";
@@ -17,16 +18,20 @@ import { renderSegment, concatSegments, buildBed, mixFinal, type Segment, type B
 
 const setMash = (id: string, o: Partial<typeof schema.mashes.$inferInsert>) => db.update(schema.mashes).set(o).where(eq(schema.mashes.id, id));
 
-export async function renderMash(mashId: string) {
+export async function renderMash(mashId: string, queued?: number) {
   const m = await db.query.mashes.findFirst({ where: eq(schema.mashes.id, mashId) });
   if (!m || m.status === "ready") return;
   const s = await getSettings();
   const st = { shape: "portrait", fill: "blur", clipMode: "trimmed", cap: 1, stamp: STAMP_DEFAULT, tracks: [], crossfade: 2, whenEnds: "loop", audio: "both", level: 40, sync: "off", beats: 1, stretch: true, musicLabel: true, ...(m.settings as Partial<MashSettings>) } as MashSettings;
   const q = QUALITY[qualityOf(st.quality)];
+  const event = activity(mashId, "mash");
+  if (queued) event.details.queueMs = Math.max(0, Date.now() - queued);
+  let outcome: Outcome = "cancelled";
   const clock = timer("mash");
-  let hits = 0;
+  let hits = 0, savedMs = 0;
   const dir = await tmpDir("mash-" + mashId);
   try {
+    await event.begin();
     await setMash(mashId, { status: "rendering", progress: 1, error: null });
     const ids = (m.entryIds as string[]) || [];
     const es = ids.length ? await db.select().from(schema.entries).where(inArray(schema.entries.id, ids)) : [];
@@ -94,6 +99,7 @@ export async function renderMash(mashId: string) {
     }
 
     const opts = { W, H, shape: st.shape, fill: st.fill, stamp, label, clipAudio: st.audio !== "music", fonts, crf: q.crf, gpu: await gpuFor("mash", s.gpu) };
+    Object.assign(event.details, { segments: segs.length, encoder: opts.gpu ? "VAAPI" : "CPU", width: W, height: H });
     noteEncoder(mashId, opts.gpu);
     if (!segs.length) throw new Error("No source files are available.");
     const files = segs.map((_, i) => join(dir, `seg${String(i).padStart(4, "0")}.mov`));
@@ -106,14 +112,15 @@ export async function renderMash(mashId: string) {
       try {
         await together(batch.map(async (seg, offset) => {
           const n = i + offset;
-          if (await renderSegment(opts, seg, n, dir, files[n])) hits++;
+          if (await renderSegment(opts, seg, n, dir, files[n], ms => { savedMs += ms; })) hits++;
         }));
       } catch (e) {
         if (!opts.gpu) throw e;
         // Drain all writers before retrying the whole mash with one consistent encoder.
         console.error("[gpu] mash encoding failed, starting again on the CPU:", (e as Error).message.slice(0, 300));
+        event.details.encoder = "CPU";
         opts.gpu = null;
-        hits = 0;
+        hits = savedMs = 0;
         i = 0;
         noteEncoder(mashId, null);
         continue;
@@ -152,13 +159,18 @@ export async function renderMash(mashId: string) {
     const still = await db.query.mashes.findFirst({ where: eq(schema.mashes.id, mashId) });
     if (!still) { await deleteKeys([ok, pk]); return; }
     await setMash(mashId, { status: "ready", progress: 100, outputKey: ok, posterKey: pk, size, duration: Math.round(total * 10) / 10, finishedAt: new Date() });
+    outcome = "success";
+    Object.assign(event.details, { bytes: size, duration: total });
     await notify(db, m.ownerId, { type: "MASH_READY", title: `${m.title} is ready`, body: (m.projectName ? m.projectName + " · " : "") + segs.length + " clips", link: { route: "player", params: { mashId } } });
   } catch (e) {
     if (!(await db.query.mashes.findFirst({ where: eq(schema.mashes.id, mashId), columns: { id: true } }))) return;
+    outcome = "failed";
+    event.details.error = diagnosis(e);
     console.error("[mash]", mashId, (e as Error).message);
     await setMash(mashId, { status: "failed", error: (e as Error).message.slice(0, 400) });
     await notify(db, m.ownerId, { type: "INFO", title: `“${m.title}” couldn't be rendered`, body: "Try again from Mash. If it keeps failing, ask the admin to check the container log.", link: { route: "player", params: { mashId } } });
   } finally {
+    await event.finish(outcome, { ...clock.snapshot(), cacheHits: hits, savedMs });
     clock.finish({ cacheHits: hits });
     await rm(dir, { recursive: true, force: true });
   }

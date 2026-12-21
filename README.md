@@ -157,6 +157,14 @@ Start with timings enabled. Compare the same project with one simultaneous mash 
 
 The optional cache can retain clips with audio and text even after media deletion. Entries stop being reused after one hour and are swept every five minutes. Restarting loses the index. Leftover directories are eligible for normal temporary cleanup after six hours of inactivity, so reserve extra space across restarts. Keep caching disabled if that retention is unsuitable.
 
+### Server logs
+
+Admins can open **Settings → Server logs** to inspect media uploads, photo and video processing, maintenance attempts and mash renders. The latest page refreshes every five seconds. Dates use the device's timezone. Filter by date, status or activity. Private servers also allow owner and filename or title searches. The web UI exports the latest 2,000 matches as CSV with UTC timestamps. The bundled Android UI can copy CSV after an app rebuild.
+
+The dashboard summarises matching events. A successful upload and its processing are separate events. Processed today excludes uploads. Upload speed includes pauses and retries. Queue wait is separate from processing time. For initial photo and video jobs the log matches the upload by ID and queue time when available. Cache savings estimate the sum of original segment render times less restore times, which can overlap. CPU and GPU counts refer to successful jobs with a recorded encoder.
+
+Logs start after the database migration and updated worker are deployed, independent of console timing settings. Retention defaults to 30 days. Shortening it removes older records immediately. The worker also sweeps hourly and marks unfinished events over 24 hours old as interrupted. Names are resolved from current records. Raw errors and media content are excluded. Admins can retry failed media with saved originals and failed mashes. Failed uploads require another upload.
+
 ## Development
 
 ```sh
