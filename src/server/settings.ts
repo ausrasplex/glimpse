@@ -9,6 +9,7 @@ export type SsoSettings = {
   newAccounts: "invite" | "group"; group: string; adminGroup: string; passwordLogin: boolean; idpLogout: boolean;
 };
 export type ServerSettings = {
+  logDays: number;
   setupDone: boolean; name: string; tz: string;
   userInvites: boolean; perDay: number; defaultQuota: number; warnAt: number;
   concurrency: number; maxRes: "720" | "1080" | "4k"; playback: "720" | "1080"; gpu: "off" | "playback" | "all"; privacy: "shared" | "private"; mashQuality: "smaller" | "high" | "best";
@@ -25,6 +26,7 @@ export type ServerSettings = {
 };
 
 export const DEFAULTS: ServerSettings = {
+  logDays: 30,
   setupDone: false, name: "Home Server", tz: process.env.TZ || "UTC",
   userInvites: false, perDay: 5, defaultQuota: 5, warnAt: 90,
   concurrency: 1, maxRes: "1080", playback: "720", gpu: "playback", privacy: "shared", mashQuality: "high",

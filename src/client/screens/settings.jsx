@@ -1,3 +1,4 @@
+import ServerLogs from "./serverLogs.jsx";
 import React from "react";
 import { useApp } from "../store.jsx";
 import { copyText } from "../platform.js";
@@ -388,6 +389,9 @@ function AdminSettings({ initialOpen }) {
           {!jobs ? <span className="small muted">Nothing rendering right now.</span> : null}
         </div>
       </Acc>
+      <Acc id="logs" open={open} setOpen={setOpen} icon="clock" title="Server logs" sub="Uploads, processing times and render history">
+        <ServerLogs users={users} />
+      </Acc>
       <Acc id="music" open={open} setOpen={setOpen} icon="music" title="Music" sub={(removals.length ? removals.length + " removal request" + (removals.length > 1 ? "s" : "") + " · " : "") + "uploads " + (srv.musicUploads ? "open to all" : "admins only")} badge={<Count n={removals.length} />}>
         {removals.map((r) => {
           const t = S.track(db, r.trackId); const by = S.user(db, r.userId);
@@ -431,7 +435,7 @@ function AdminSettings({ initialOpen }) {
         <div className="stack gap6">
           <span className="sec">Server type</span>
           <Opts value={srv.privacy === "private" ? "private" : "shared"} onChange={(v) => setSrv({ privacy: v })} options={[{ id: "shared", label: "Shared" }, { id: "private", label: "Private" }]} />
-          <span className="small muted" style={{ lineHeight: 1.4 }}>{srv.privacy === "private" ? "Just for you, or people you trust. Admins see names and file names in the Rendering queue." : "Used by other people too. Admins see that work is running, but not whose it is or what it's called."}</span>
+          <span className="small muted" style={{ lineHeight: 1.4 }}>{srv.privacy === "private" ? "Just for you, or people you trust. Admins see names and filenames in the rendering queue and server logs." : "Used by other people too. Admins see that work is running, but not whose it is or what it's called."}</span>
         </div>
         <div className="stack gap6"><span className="sec">Sign-in background</span><Opts value={srv.loginBg === "still" ? "still" : "drift"} onChange={(v) => setSrv({ loginBg: v })} options={[{ id: "drift", label: "Slow drift" }, { id: "still", label: "Still" }]} /><span className="small muted">Palette tiles only. Real clips are never shown on the public sign-in page. Drift also stops for anyone with reduce motion turned on.</span></div>
         <div className="field"><span className="sec">Public web address</span><div className="input" style={Object.assign({}, inStyle, { color: "#BDB7AD" })}>{srv.url}</div><span className="small muted">Set by APP_URL in the container's settings. Used in invite links, emails and the SSO redirect.</span></div>

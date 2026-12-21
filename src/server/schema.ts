@@ -237,3 +237,13 @@ export const settings = pgTable("settings", {
   key: text("key").primaryKey(),
   value: jsonb("value").notNull()
 });
+
+export const processingLogs = pgTable("processing_logs", {
+  id: text("id").primaryKey(),
+  item: text("item").notNull(),
+  activity: text("activity").notNull(),
+  status: text("status").notNull(),
+  startedAt: ts("started_at").notNull(),
+  finishedAt: ts("finished_at"),
+  details: jsonb("details").$type<Record<string, number | string>>().notNull().default({})
+}, t => [index("processing_logs_time").on(t.startedAt, t.id), index("processing_logs_item").on(t.item)]);

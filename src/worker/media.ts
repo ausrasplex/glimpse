@@ -1,3 +1,4 @@
+import { activity, diagnosis, type Outcome } from "../server/processingLog";
 // Uploaded clips and photos: probe, playback copy, poster, frame strip. Also Immich imports.
 import { mkdir, rm, stat, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -182,7 +183,7 @@ async function publishVideo(m: typeof schema.media.$inferSelect, playback: strin
   return "updated";
 }
 
-export async function processMedia(mediaId: string, mode?: Mode) {
+export async function processMedia(mediaId: string, mode?: Mode, queued?: number) {
   const m = await db.query.media.findFirst({ where: eq(schema.media.id, mediaId) });
   if (!m) return "skipped";
   const rebuild = !!mode && mode !== "retry";
@@ -192,9 +193,14 @@ export async function processMedia(mediaId: string, mode?: Mode) {
   const source = thumbnails ? m.playbackKey : m.originalKey;
   if (!source) return "skipped";
   const s = await getSettings();
+  const event = activity(mediaId, mode || m.kind);
+  if (queued) event.details.queueMs = Math.max(0, Date.now() - queued);
+  if (m.size != null) event.details.bytes = m.size;
+  let outcome: Outcome = "success";
   const clock = timer(mode || m.kind);
   const dir = await tmpDir((mode ? "maintenance-" + id() : "media-" + mediaId));
   try {
+    await event.begin();
     if (!mode) await setMedia(mediaId, { status: "PROCESSING", progress: 5, error: null });
     const ext = (source.match(/\.[a-z0-9]+$/i) || [".bin"])[0];
     const orig = await mediaInput(source, join(dir, "original" + ext));
@@ -204,6 +210,8 @@ export async function processMedia(mediaId: string, mode?: Mode) {
     if (m.kind === "photo") {
       const img = await readableImage(orig, dir);
       const p = await probe(img);
+      clock.mark("probeMs");
+      Object.assign(event.details, { width: p.width, height: p.height, codec: ext.slice(1) });
       const poster = join(dir, "poster.jpg");
       // Display copy: up to 1920 on the long side, rotation applied.
       await ffmpeg(["-i", img, "-frames:v", "1", "-vf", "scale='if(gt(iw,ih),min(1920,iw),-2)':'if(gt(iw,ih),-2,min(1920,ih))'", "-q:v", "3", poster]);
@@ -224,7 +232,10 @@ export async function processMedia(mediaId: string, mode?: Mode) {
     const p = thumbnails ? await probe(orig) : await probeOriginal(orig);
     clock.mark("probeMs");
     if (!p.vcodec || p.duration <= 0) throw new Error("This file doesn't contain a video Glimpse can read.");
-    if (mode === "hdr" && !isHdr(p.color)) return "skipped";
+    Object.assign(event.details, { width: p.width, height: p.height, codec: p.vcodec || "unknown",
+      transfer: p.color.transfer || "unknown", duration: p.duration });
+    if (p.pixelFormat) event.details.pixelFormat = p.pixelFormat;
+    if (mode === "hdr" && !isHdr(p.color)) { outcome = "skipped"; return "skipped"; }
     const short = s.playback === "1080" ? 1080 : 720;
     const playback = thumbnails ? orig : join(dir, "playback.mp4");
     let pc = p.color;
@@ -234,6 +245,7 @@ export async function processMedia(mediaId: string, mode?: Mode) {
       // everywhere, GPU encoding included (it drops HDR tags, which left the colours washed out).
       const encode = async (tm: string) => withGpu(await gpuFor("playback", s.gpu), (device) => {
         const enc = h264(device, 24, 30);
+        event.details.encoder = device ? "VAAPI" : "CPU";
         noteEncoder(mediaId, device);
         return playbackInput(device, p.vcodec, before => ffmpegProgress([
           ...before, "-i", orig, "-map", "0:v:0", "-map", "0:a:0?",
@@ -248,7 +260,7 @@ export async function processMedia(mediaId: string, mode?: Mode) {
         catch (e) { if (mode) throw e; console.error("[media] tone-mapping failed, keeping HDR colour:", (e as Error).message.slice(0, 200)); await encode(""); }
       } else await encode("");
     }
-    clock.mark("encodeMs");
+    if (!thumbnails) clock.mark("encodeMs");
     if (!mode) await setMedia(mediaId, { progress: 70 });
     // Stills from the playback copy (still HDR only if tone-mapping wasn't possible above; then the stills try again).
     const poster = join(dir, "poster.jpg");
@@ -262,7 +274,11 @@ export async function processMedia(mediaId: string, mode?: Mode) {
       still((tm) => ["-i", playback, "-vf", `fps=${fps.toFixed(4)},${tm}scale=-2:120,crop='min(iw,96)':120,tile=${STRIP_FRAMES}x1`, "-frames:v", "1", "-q:v", "5", strip], pc)
     ]);
     clock.mark("previewsMs");
-    if (rebuild) return await publishVideo(m, playback, poster, strip, at, thumbnails);
+    if (rebuild) {
+      const result = await publishVideo(m, playback, poster, strip, at, thumbnails);
+      if (result === "skipped") outcome = "skipped";
+      return result;
+    }
     const pk = keys.mediaPlayback(m.ownerId, m.id), ok = keys.mediaPoster(m.ownerId, m.id), sk = keys.mediaStrip(m.ownerId, m.id);
     await putFile(pk, playback, "video/mp4");
     await putFile(ok, poster, "image/jpeg");
@@ -278,10 +294,13 @@ export async function processMedia(mediaId: string, mode?: Mode) {
     // Saved (and trimmed) while this was running: catch the poster up to the chosen start.
     await makePoster(mediaId).catch((e) => console.error("[media] poster", mediaId, (e as Error).message));
   } catch (e) {
+    outcome = "failed";
+    event.details.error = diagnosis(e);
     if (mode) throw e;
     console.error("[media]", mediaId, (e as Error).message);
     await setMedia(mediaId, { status: "FAILED", error: "Couldn't process this file. " + (e as Error).message.slice(0, 300) });
   } finally {
+    await event.finish(outcome, clock.snapshot());
     clock.finish({ storage: env.storage, bytes: m.size });
     await rm(dir, { recursive: true, force: true });
   }

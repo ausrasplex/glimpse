@@ -37,7 +37,7 @@ export async function segmentKey(file: string, overlay: string | null, out: stri
 // Worker-local, opt-in SSD cache. Never expose cached files as media. Copies are independent
 // of segment scratch files, which can be overwritten during CPU fallback.
 export class SegmentCache {
-  private entries = new Map<string, { file: string; size: number; until: number }>();
+  private entries = new Map<string, { file: string; size: number; until: number; renderMs: number }>();
   private used = 0;
   private pending = Promise.resolve();
   private directory?: string;
@@ -51,19 +51,20 @@ export class SegmentCache {
     this.used -= entry.size;
   }
 
-  async restore(key: string, out: string) {
+  async restore(key: string, out: string, onHit?: (ms: number) => void) {
     const entry = this.entries.get(key);
     if (!entry || entry.until <= Date.now()) return false;
     this.entries.delete(key);
     this.entries.set(key, entry);
     try {
       await copyFile(entry.file, out, constants.COPYFILE_FICLONE);
+      onHit?.(entry.renderMs);
       return true;
     } catch { return false; }
   }
 
   // Serialise cache mutations, not rendering. An unavailable cache never fails a mash.
-  save(key: string, from: string) {
+  save(key: string, from: string, renderMs = 0) {
     this.pending = this.pending.then(async () => {
       const size = (await stat(from)).size;
       if (!size || size > this.limit) return;
@@ -76,7 +77,7 @@ export class SegmentCache {
       const file = join(this.directory, key);
       try { await copyFile(from, file, constants.COPYFILE_FICLONE); }
       catch (e) { await rm(file, { force: true }); throw e; }
-      this.entries.set(key, { file, size, until: Date.now() + 3600e3 });
+      this.entries.set(key, { file, size, renderMs, until: Date.now() + 3600e3 });
       this.used += size;
     }).catch(e => console.warn("[cache] skipping segment:", (e as Error).message));
     return this.pending;
