@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { rm, stat } from "node:fs/promises";
 import { and, eq, isNull } from "drizzle-orm";
 import { db, schema } from "../server/db";
-import { downloadTo, putFile, keys } from "../server/storage";
+import { mediaInput, putFile, keys } from "../server/storage";
 import { getSettings } from "../server/settings";
 import { ffmpeg, probe, run, runBuffer } from "./ff";
 import { tmpDir } from "./media";
@@ -27,8 +27,7 @@ export async function backfillPeaks() {
     if (!key) continue;
     const dir = await tmpDir("peaks-" + t.id);
     try {
-      const f = join(dir, "audio" + ((key.match(/\.[a-z0-9]+$/i) || [".m4a"])[0]));
-      await downloadTo(key, f);
+      const f = await mediaInput(key, join(dir, "audio" + ((key.match(/\.[a-z0-9]+$/i) || [".m4a"])[0])));
       const peaks = await measurePeaks(f);
       if (peaks) await db.update(schema.tracks).set({ peaks }).where(eq(schema.tracks.id, t.id));
     } catch (e) { console.error("[peaks]", t.id, (e as Error).message); }
@@ -42,8 +41,7 @@ export async function processTrack(trackId: string) {
   const s = await getSettings();
   const dir = await tmpDir("track-" + trackId);
   try {
-    const src = join(dir, "original" + ((t.key.match(/\.[a-z0-9]+$/i) || [""])[0]));
-    await downloadTo(t.key, src);
+    const src = await mediaInput(t.key, join(dir, "original" + ((t.key.match(/\.[a-z0-9]+$/i) || [""])[0])));
     const p = await probe(src);
     // Integrated loudness (EBU R128).
     let lufs: number | null = null;

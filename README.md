@@ -138,6 +138,25 @@ Admins can open **Settings › Rendering › Media maintenance** to run one task
 
 Progress counts items checked, including skipped and failed items. New uploads take priority between items. Cancelling lets the current item finish and keeps completed changes. Check the worker log for failures. Existing playback stays available during a rebuild. Original files, trims, dates, project entries and previously rendered mashes are unchanged. Render a new mash to apply updated colours to an export.
 
+### Upload and rendering performance
+
+With local storage the worker reads originals directly from `MEDIA_DIR` and remembers up to 2,048 probe results per process. Keep that directory mounted on the worker. S3 inputs still download to temporary files. Put `DATA_DIR` (default `/data`) on an SSD if available and leave room for uploads, active renders and any cache. Posters and filmstrips are generated in parallel.
+
+Set these optional environment variables on the indicated service and restart it. For an all-in-one install, set them on the Glimpse container.
+
+| Variable | Service | Default | Effect |
+| --- | --- | --- | --- |
+| `GLIMPSE_TIMINGS` | App and worker | false | Set to `true` for stage durations in milliseconds and mash cache hits in the logs. Upload session time includes pauses and retries. |
+| `GLIMPSE_CHUNK_MIB` | App | 5 | Advertise 1–16 MiB per chunk for new resumable uploads. Check proxy request limits before increasing. |
+| `GLIMPSE_MEDIA_JOBS` | Worker | 2 | Process 1–4 media jobs concurrently per worker. |
+| `GLIMPSE_SEGMENT_JOBS` | Worker | 1 | Divide 1–4 segment slots among configured simultaneous mashes, rounding down with at least one per mash. |
+| `GLIMPSE_RENDER_CACHE_GB` | Worker | 0 | Allow 0–100 GiB of temporary rendered clips per worker on local storage. Zero disables caching. |
+| `GLIMPSE_VAAPI_DECODE` | Worker | false | Experimental. Set to `true` to try HEVC hardware decoding for GPU-enabled playback conversion. Filters still use the CPU. A failure retries software decoding before falling back to CPU encoding. |
+
+Start with timings enabled. Compare the same project with one simultaneous mash and one versus two segment slots. Check responsiveness during uploads and compare HDR colour and rotation before keeping GPU decoding enabled. Change one setting at a time.
+
+The optional cache can retain clips with audio and text even after media deletion. Entries stop being reused after one hour and are swept every five minutes. Restarting loses the index. Leftover directories are eligible for normal temporary cleanup after six hours of inactivity, so reserve extra space across restarts. Keep caching disabled if that retention is unsuitable.
+
 ## Development
 
 ```sh

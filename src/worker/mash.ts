@@ -3,11 +3,13 @@ import { join } from "node:path";
 import { rm, stat } from "node:fs/promises";
 import { eq, inArray } from "drizzle-orm";
 import { db, schema } from "../server/db";
-import { downloadTo, putFile, keys, deleteKeys } from "../server/storage";
+import { probeOriginal } from "./cache";
+import { segmentSlots, timer, together } from "./performance";
+import { mediaInput, putFile, keys, deleteKeys } from "../server/storage";
 import { getSettings } from "../server/settings";
 import { notify } from "../server/core";
 import { QUALITY, qualityOf, OUTPUT, STAMP_DEFAULT, segmentLen, extendWindow, type MashSettings } from "../shared/mash";
-import { ffmpeg, probe, gpuFor, noteEncoder } from "./ff";
+import { ffmpeg, gpuFor, noteEncoder } from "./ff";
 import { ensureFont, fontPath, fallbackNotes } from "../server/fonts";
 import { cleanStamp, cleanLabel, matched, DEFAULT_FONT } from "../shared/textstyle";
 import { tmpDir } from "./media";
@@ -21,15 +23,19 @@ export async function renderMash(mashId: string) {
   const s = await getSettings();
   const st = { shape: "portrait", fill: "blur", clipMode: "trimmed", cap: 1, stamp: STAMP_DEFAULT, tracks: [], crossfade: 2, whenEnds: "loop", audio: "both", level: 40, sync: "off", beats: 1, stretch: true, musicLabel: true, ...(m.settings as Partial<MashSettings>) } as MashSettings;
   const q = QUALITY[qualityOf(st.quality)];
+  const clock = timer("mash");
+  let hits = 0;
   const dir = await tmpDir("mash-" + mashId);
   try {
     await setMash(mashId, { status: "rendering", progress: 1, error: null });
     const ids = (m.entryIds as string[]) || [];
     const es = ids.length ? await db.select().from(schema.entries).where(inArray(schema.entries.id, ids)) : [];
-    const ordered = ids.map((id) => es.find((e) => e.id === id)).filter((e): e is NonNullable<typeof e> => !!e);
+    const entries = new Map(es.map(e => [e.id, e]));
+    const ordered = ids.map(id => entries.get(id)).filter((e): e is NonNullable<typeof e> => !!e);
     const mids = [...new Set(ordered.map((e) => e.mediaId))];
     const ms = mids.length ? await db.select().from(schema.media).where(inArray(schema.media.id, mids)) : [];
-    const usable = ordered.filter((e) => ms.find((x) => x.id === e.mediaId && x.status === "READY"));
+    const media = new Map(ms.map(m => [m.id, m]));
+    const usable = ordered.filter(e => media.get(e.mediaId)?.status === "READY");
     if (!usable.length) throw new Error("None of the clips in this mash are ready yet.");
 
     const trackRows = st.tracks.length ? await db.select().from(schema.tracks).where(inArray(schema.tracks.id, st.tracks.map((t) => t.trackId))) : [];
@@ -50,16 +56,20 @@ export async function renderMash(mashId: string) {
 
     // Fetch each source once (originals render best).
     const local: Record<string, { file: string; hasAudio: boolean; duration: number; color?: Segment["color"] }> = {};
-    for (const md of ms) {
-      if (!usable.find((e) => e.mediaId === md.id)) continue;
-      const key = md.kind === "photo" ? md.posterKey : md.originalKey;
-      if (!key) continue;
-      const f = join(dir, md.id + (md.kind === "photo" ? ".jpg" : (key.match(/\.[a-z0-9]+$/i) || [".mp4"])[0]));
-      await downloadTo(key, f);
-      let hasAudio = false, duration = md.duration, color: Segment["color"];
-      if (md.kind === "video") { const p = await probe(f); hasAudio = p.hasAudio; duration = p.duration || md.duration; color = p.color; }
-      local[md.id] = { file: f, hasAudio, duration, color };
+    const sources = ms.filter(md => md.status === "READY");
+    const cancelled = async () => !(await db.query.mashes.findFirst({ where: eq(schema.mashes.id, mashId), columns: { id: true } }));
+    for (let i = 0; i < sources.length; i += 2) {
+      if (i % 10 === 0 && await cancelled()) return;
+      await together(sources.slice(i, i + 2).map(async md => {
+        const key = md.kind === "photo" ? md.posterKey : md.originalKey;
+        if (!key) return;
+        const ext = md.kind === "photo" ? ".jpg" : (key.match(/\.[a-z0-9]+$/i)?.[0] || ".mp4");
+        const file = await mediaInput(key, join(dir, md.id + ext));
+        const p = md.kind === "video" ? await probeOriginal(file) : null;
+        local[md.id] = { file, hasAudio: !!p?.hasAudio, duration: p?.duration || md.duration, color: p?.color };
+      }));
     }
+    clock.mark("sourcesMs");
     await setMash(mashId, { progress: 8 });
 
     // Track timeline, for the song title shown during each track.
@@ -70,7 +80,7 @@ export async function renderMash(mashId: string) {
     const segs: Segment[] = [];
     let at = 0;
     for (const e of usable) {
-      const md = ms.find((x) => x.id === e.mediaId)!;
+      const md = media.get(e.mediaId)!;
       const src = local[md.id];
       if (!src) continue;
       const start = e.trimStart ?? md.clipStart, end = e.trimEnd ?? md.clipEnd;
@@ -85,22 +95,36 @@ export async function renderMash(mashId: string) {
 
     const opts = { W, H, shape: st.shape, fill: st.fill, stamp, label, clipAudio: st.audio !== "music", fonts, crf: q.crf, gpu: await gpuFor("mash", s.gpu) };
     noteEncoder(mashId, opts.gpu);
-    const files: string[] = [];
-    for (let i = 0; i < segs.length; i++) {
-      const f = join(dir, `seg${String(i).padStart(4, "0")}.mov`);
-      try { await renderSegment(opts, segs[i], i, dir, f); }
-      catch (e) {
+    if (!segs.length) throw new Error("No source files are available.");
+    const files = segs.map((_, i) => join(dir, `seg${String(i).padStart(4, "0")}.mov`));
+    // Bound total segment parallelism when the admin has also enabled simultaneous mashes.
+    const slots = Math.max(1, Math.floor(segmentSlots / Math.max(1, s.concurrency)));
+    let lastProgress = 8;
+    for (let i = 0; i < segs.length;) {
+      if (await cancelled()) return;
+      const batch = segs.slice(i, i + slots);
+      try {
+        await together(batch.map(async (seg, offset) => {
+          const n = i + offset;
+          if (await renderSegment(opts, seg, n, dir, files[n])) hits++;
+        }));
+      } catch (e) {
         if (!opts.gpu) throw e;
-        // Segments are joined without re-encoding, so they must all come from one encoder: start again on the CPU.
+        // Drain all writers before retrying the whole mash with one consistent encoder.
         console.error("[gpu] mash encoding failed, starting again on the CPU:", (e as Error).message.slice(0, 300));
-        opts.gpu = null; files.length = 0; i = -1;
+        opts.gpu = null;
+        hits = 0;
+        i = 0;
         noteEncoder(mashId, null);
         continue;
       }
-      files.push(f);
-      if (i % 5 === 4 && !(await db.query.mashes.findFirst({ where: eq(schema.mashes.id, mashId), columns: { id: true } }))) { console.log("[mash]", mashId, "cancelled"); return; }
-      await setMash(mashId, { progress: Math.round(8 + (i + 1) / segs.length * 80) });
+      i += batch.length;
+      const progress = Math.round(8 + i / segs.length * 80);
+      if (progress !== lastProgress) await setMash(mashId, { progress });
+      lastProgress = progress;
     }
+    clock.mark("segmentsMs");
+    if (await cancelled()) return;
     const joined = join(dir, "joined.mov");
     await concatSegments(files, dir, joined);
     const total = segs.reduce((a, x) => a + Math.round(x.len * 30) / 30, 0);
@@ -108,8 +132,7 @@ export async function renderMash(mashId: string) {
     if (musicOn) {
       const bt: BedTrack[] = [];
       for (const t of tracks) {
-        const f = join(dir, t.row!.id + ".m4a");
-        await downloadTo(t.row!.playKey || t.row!.key!, f);
+        const f = await mediaInput(t.row!.playKey || t.row!.key!, join(dir, t.row!.id + ".m4a"));
         bt.push({ file: f, start: t.ref.start || 0, fadeIn: t.ref.fadeIn || 0, fadeOut: t.ref.fadeOut || 0, duration: t.row!.duration });
       }
       bed = await buildBed(bt, total, st.crossfade, st.whenEnds, dir);
@@ -120,8 +143,10 @@ export async function renderMash(mashId: string) {
     const poster = join(dir, "poster.jpg");
     await ffmpeg(["-ss", Math.min(0.5, total / 2).toFixed(2), "-i", out, "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", poster]);
     const ok = keys.mash(mashId), pk = keys.mashPoster(mashId);
+    clock.mark("finishMs");
     await putFile(ok, out, "video/mp4");
     await putFile(pk, poster, "image/jpeg");
+    clock.mark("storeMs");
     const size = (await stat(out)).size + (await stat(poster)).size;
     // The mash may have been deleted while rendering.
     const still = await db.query.mashes.findFirst({ where: eq(schema.mashes.id, mashId) });
@@ -134,6 +159,7 @@ export async function renderMash(mashId: string) {
     await setMash(mashId, { status: "failed", error: (e as Error).message.slice(0, 400) });
     await notify(db, m.ownerId, { type: "INFO", title: `“${m.title}” couldn't be rendered`, body: "Try again from Mash. If it keeps failing, ask the admin to check the container log.", link: { route: "player", params: { mashId } } });
   } finally {
+    clock.finish({ cacheHits: hits });
     await rm(dir, { recursive: true, force: true });
   }
 }

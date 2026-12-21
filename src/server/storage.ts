@@ -162,6 +162,17 @@ export async function downloadTo(key: string, path: string) {
   const o = await getObject(key);
   await pipeline(o.body, createWriteStream(path));
 }
+/** Read-only input. Callers own only their scratch directory, never the returned path. */
+export async function mediaInput(key: string, scratch: string): Promise<string> {
+  if (env.storage === "local") {
+    const path = localPath(key);
+    if (!(await stat(path)).isFile()) throw new StorageError(404, "Not found");
+    return path;
+  }
+  await downloadTo(key, scratch);
+  return scratch;
+}
+
 export async function deleteKeys(keys: (string | null | undefined)[]) {
   const list = keys.filter((k): k is string => !!k);
   if (list.length) await driver().del(list);

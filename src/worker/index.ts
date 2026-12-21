@@ -1,3 +1,5 @@
+import { segments } from "./cache";
+import { mediaSlots, segmentSlots } from "./performance";
 import { maintain } from "./maintenance";
 // The Glimpse worker: consumes BullMQ jobs and runs scheduled tasks.
 import { Worker, type Job } from "bullmq";
@@ -29,8 +31,13 @@ async function main() {
     if (job.name === "recolour") return recolour(job.data.mediaId);
     if (job.name === "motion") return motionVideo(job.data.mediaId, job.data.fromId);
     return processMedia(job.data.mediaId);
-  }, { connection: conn, concurrency: 2, lockDuration: 10 * 60e3 });
+  }, { connection: conn, concurrency: mediaSlots, lockDuration: 10 * 60e3 });
 
+  log("media slots", mediaSlots, "segments per mash", segmentSlots);
+  media.on("active", job => {
+    if (process.env.GLIMPSE_TIMINGS === "true" && job.name !== "maintenance")
+      log("media queue wait (ms)", job.name, Date.now() - job.timestamp);
+  });
   const s0 = await getSettings();
   const mash = new Worker(Q.mash, async (job: Job) => renderMash(job.data.mashId), { connection: conn, concurrency: Math.max(1, Math.min(4, s0.concurrency)), lockDuration: 30 * 60e3 });
   const track = new Worker(Q.track, async (job: Job) => processTrack(job.data.trackId), { connection: conn, concurrency: 1, lockDuration: 10 * 60e3 });
@@ -61,6 +68,7 @@ async function main() {
     try { await runBackup(false); } catch (e) { log("backup:", (e as Error).message); }
     try { const s = await getSettings(); const c = Math.max(1, Math.min(4, s.concurrency)); if (mash.concurrency !== c) mash.concurrency = c; } catch { /* ignore */ }
   }, 60e3);
+  if (segments.limit) setInterval(() => void segments.expire(), 5 * 60e3);
   setInterval(() => cleanup().catch((e) => log("cleanup:", (e as Error).message)), 3600e3);
   setTimeout(() => cleanup().catch(() => undefined), 30e3);
 

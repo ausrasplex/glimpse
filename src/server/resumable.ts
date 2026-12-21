@@ -13,7 +13,9 @@ import { fail } from "./core";
 import { checkQuota, extOf, VIDEO_MAX, PHOTO_MAX } from "./uploads";
 import { kindOfFile, sniffKind } from "../shared/media";
 
-export const CHUNK = 5 * 1024 ** 2;
+// Keep the server and client on the same negotiated size. Small pieces remain valid on resume.
+const chunkMiB = Number(process.env.GLIMPSE_CHUNK_MIB || 5);
+export const CHUNK = (Number.isInteger(chunkMiB) && chunkMiB >= 1 && chunkMiB <= 16 ? chunkMiB : 5) * 1024 ** 2;
 const MAX_PIECE = 16 * 1024 ** 2;
 type Session = { id: string; userId: string; mediaId: string; kind: "video" | "photo"; type: string; name: string; size: number; key: string; at: number; done?: boolean };
 
@@ -79,10 +81,14 @@ export async function addPiece(userId: string, uid: string, offset: number, piec
   await appendFile(p.part, piece);
   const now = have + piece.length;
   if (now < s.size) return { mediaId: s.mediaId, received: now, done: false };
+  const assembled = Date.now();
   await putFile(s.key, p.part, s.type);
   await db.update(schema.media).set({ size: s.size, status: "PROCESSING" }).where(eq(schema.media.id, s.mediaId));
   // Keep a small marker, so a client that missed this reply learns the upload finished.
   await writeFile(p.meta, JSON.stringify({ ...s, done: true })); await rm(p.part, { force: true });
   await enqueue.processMedia(s.mediaId);
+  if (process.env.GLIMPSE_TIMINGS === "true") console.log("[timing]", JSON.stringify({
+    kind: "upload", bytes: s.size, sessionMs: assembled - s.at, finaliseMs: Date.now() - assembled
+  }));
   return { mediaId: s.mediaId, received: now, done: true, kind: s.kind };
 }
