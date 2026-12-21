@@ -80,8 +80,8 @@ export const isHdr = (c: Probe["color"]) => c.transfer === "arib-std-b67" || c.t
 export function sdrStill(c: Probe["color"]): string {
   if (!isHdr(c)) return "";
   const tin = c.transfer!, pin = c.primaries || "bt2020", min = c.space === "bt2020c" ? "bt2020c" : "bt2020nc";
-  // Roll off HLG highlights earlier and soften intense colours near white to avoid a saturated glow.
-  const curve = tin === "arib-std-b67" ? "param=0.3:desat=2" : "param=0.8:desat=0";
+  // Roll off HLG highlights earlier. Highlight desaturation caused a white glow on bright surfaces.
+  const curve = tin === "arib-std-b67" ? "param=0.3:desat=0" : "param=0.8:desat=0";
   return `zscale=tin=${tin}:pin=${pin}:min=${min}:t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:${curve},zscale=t=bt709:m=bt709:r=tv,format=yuv420p,`;
 }
 
