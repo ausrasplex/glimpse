@@ -24,9 +24,9 @@ test("rebuilding thumbnails changes cached URLs even at the same trim, without i
   assert.notEqual(mediaOut({ ...m, playbackKey: "a/new-playback.mp4" }, false).src, before.src);
 });
 
-test("HLG gets softer highlights while PQ and SDR keep their existing processing", () => {
+test("HLG rolls off highlights without desaturation while PQ and SDR stay unchanged", () => {
   const filter = (transfer: string | null) => sdrStill({ transfer, primaries: "bt2020", space: "bt2020nc" });
-  assert.match(filter("arib-std-b67"), /mobius:param=0\.3:desat=2,/);
+  assert.match(filter("arib-std-b67"), /mobius:param=0\.3:desat=0,/);
   assert.match(filter("smpte2084"), /mobius:param=0\.8:desat=0,/);
   assert.equal(filter("bt709"), "");
   assert.equal(filter(null), "");
