@@ -1,20 +1,18 @@
-name: Android app
-
-# Push a tag like app-v0.2.0 (matching mobile/package.json's version) to build a signed APK and publish it as a
-# GitHub Release. The app's "Check for updates" reads these releases. Server images use v* tags (docker.yml).
+name: Signed Android 0.3.0 build
 on:
   push:
-    tags: ["app-v*.*.*"]
-  workflow_dispatch:
-
+    branches: ["chatgpt/build-android-0.3.0-clip-info"]
 permissions:
-  contents: write
-
+  contents: read
 jobs:
   apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 7ed2e8fee59128464c4a9171b0ae3439fe059a60
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -70,6 +68,7 @@ jobs:
         run: |
           chmod +x android/gradlew
           npm run apk:release
+          cd android && ./gradlew :app:testReleaseUnitTest --tests 'app.glimpse.mobile.TrimRangeTest'
 
       - name: APK and checksum
         id: files
@@ -80,11 +79,28 @@ jobs:
           (cd out && sha256sum "glimpse-$v.apk" > "glimpse-$v.apk.sha256")
           { cat mobile/RELEASE_NOTES.md; echo; echo "SHA-256: \`$(cut -d' ' -f1 out/glimpse-$v.apk.sha256)\`"; } > out/notes.md
 
-      - uses: softprops/action-gh-release@v2
-        if: github.ref_type == 'tag'
+      - name: Verify signed APK and native editor bundle
+        run: |
+          set -eu
+          apk=out/glimpse-0.3.0.apk
+          "$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --verbose "$apk"
+          "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/package.txt"
+          grep "^package: .*versionName='0.3.0'" "$RUNNER_TEMP/package.txt"
+          unzip -p "$apk" assets/public/app.js > "$RUNNER_TEMP/interface.js"
+          grep -q 'adminReprocessClip' "$RUNNER_TEMP/interface.js"
+          grep -q 'Clip information' "$RUNNER_TEMP/interface.js"
+          grep -q 'Move 0.1 seconds earlier' "$RUNNER_TEMP/interface.js"
+          grep -q 'Glimpse-clip.mp4' "$RUNNER_TEMP/interface.js"
+          grep -q 'chooseQueueFolder' "$RUNNER_TEMP/interface.js"
+          grep -q 'filmedLabel' "$RUNNER_TEMP/interface.js"
+          grep -q 'glimpse.capture.v1' "$RUNNER_TEMP/interface.js"
+          grep -q 'editMoment' "$RUNNER_TEMP/interface.js"
+          (cd out && sha256sum -c glimpse-0.3.0.apk.sha256 && cat glimpse-0.3.0.apk.sha256)
+      - uses: actions/upload-artifact@v4
         with:
-          name: Glimpse for Android ${{ steps.version.outputs.version }}
-          body_path: out/notes.md
-          files: |
-            out/glimpse-${{ steps.version.outputs.version }}.apk
-            out/glimpse-${{ steps.version.outputs.version }}.apk.sha256
+          name: glimpse-0.3.0-signed
+          path: |
+            out/*.apk
+            out/*.sha256
+          compression-level: 0
+          if-no-files-found: error
