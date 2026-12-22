@@ -14,7 +14,7 @@ import android.widget.*;
 import androidx.media3.common.*;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.ui.PlayerView;
-import java.util.Locale;
+import android.os.SystemClock;
 
 /** Local playback only. Returning a selection lets the existing capture flow own the upload. */
 public final class MomentActivity extends Activity {
@@ -27,8 +27,12 @@ public final class MomentActivity extends Activity {
     private TrimRange range;
     private static final int[] PRESETS = {10, 15, 20, 25};
     private final Button[] presets = new Button[PRESETS.length];
-    private TextView times;
-    private Button length, next, play, sound, earlier, later, shorter, longer;
+    private View dateOverlay;
+    private int dateChoice;
+    private boolean silentPreview, retried;
+    private volatile long lastFrame;
+    private long lastProgress, lastPosition;
+    private Button length, next, play, sound, shorter, longer;
     private boolean muted, paused, dragging, rendered;
     private int start, size;
     private boolean clipOnly;
@@ -43,6 +47,7 @@ public final class MomentActivity extends Activity {
         muted = args.getBoolean("muted");
         paused = args.getBoolean("paused");
         clipOnly = args.getBoolean("clipOnly");
+        dateChoice = args.getInt("dateChoice", 0);
     }
 
     private void remember(Bundle state) {
@@ -51,6 +56,7 @@ public final class MomentActivity extends Activity {
         state.putBoolean("muted", muted);
         state.putBoolean("paused", paused);
         state.putBoolean("clipOnly", clipOnly);
+        state.putInt("dateChoice", dateChoice);
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -108,17 +114,39 @@ public final class MomentActivity extends Activity {
         preview.setUseController(false);
         preview.setMinimumHeight(dp(150));
         preview.setBackgroundColor(Color.BLACK);
-        root.addView(preview, new LinearLayout.LayoutParams(-1, dp(150), 1));
+        FrameLayout stage = new FrameLayout(this);
+        stage.addView(preview, -1, -1);
+        root.addView(stage, new LinearLayout.LayoutParams(-1, dp(180), 1));
+        length = button(null, "", this::customLength);
+        length.setVisibility(View.INVISIBLE);
+        length.setBackground(rounded(0xbf121212, 12));
+        length.setTextColor(GOLD);
+        FrameLayout.LayoutParams badge = new FrameLayout.LayoutParams(dp(80), dp(44), Gravity.BOTTOM | Gravity.END);
+        badge.setMargins(0, 0, dp(8), dp(8));
+        stage.addView(length, badge);
+        showDateChoice(stage);
+
         LinearLayout actions = row(root);
-        play = button(actions, paused ? "Play" : "Pause", () -> {
-            paused = !paused;
-            play.setText(paused ? "Play" : "Pause");
-            player.setPlayWhenReady(!paused && !dragging);
+        play = button(actions, "Loading…", () -> {
+            if (player.isPlaying()) {
+                paused = true;
+                player.pause();
+            } else {
+                paused = false;
+                retried = false;
+                resetProgress();
+                if (player.getPlaybackState() == Player.STATE_ENDED) player.seekTo(range.startMs());
+                player.play();
+            }
+            updatePlay();
         });
+        play.setEnabled(false);
+        preview.setOnClickListener(v -> { if (play.isEnabled()) play.performClick(); });
         sound = button(actions, muted ? "Unmute" : "Mute", () -> {
-            muted = !muted;
-            sound.setText(muted ? "Unmute" : "Mute");
-            player.setVolume(muted ? 0 : 1);
+            if (silentPreview) silentPreview = false;
+            else muted = !muted;
+            applySound();
+            if (!paused && !dragging && !askingDate()) player.play();
         });
         button(actions, "Standard editor", () -> complete(true));
         // Existing uploads can be adjusted, but their source cannot be replaced here.
@@ -130,41 +158,110 @@ public final class MomentActivity extends Activity {
             mode.setOnCheckedChangeListener((button, checked) -> clipOnly = checked);
             root.addView(mode, -1, dp(44));
         }
-        times = new TextView(this);
-        times.setGravity(Gravity.CENTER);
-        times.setText("Opening video…");
-        times.setTextColor(Color.WHITE);
-        LinearLayout timing = row(root);
-        earlier = step(timing, "‹", "Move 0.1 seconds earlier", () -> move(-1), 44);
-        times.setTextSize(13);
-        wide(timing, times, 44);
-        later = step(timing, "›", "Move 0.1 seconds later", () -> move(1), 44);
-        length = button(null, "", this::customLength);
-        length.setVisibility(View.INVISIBLE);
-        length.setBackgroundColor(Color.TRANSPARENT);
-        length.setTextColor(GOLD);
-        timing.addView(length, dp(76), dp(44));
         controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.VERTICAL);
         root.addView(controls, -1, -2);
         setContentView(scroll);
     }
 
+    private boolean askingDate() {
+        return dateChoice == 0 && getIntent().hasExtra("filmedLabel");
+    }
+
+    private void showDateChoice(FrameLayout stage) {
+        if (!askingDate()) return;
+        FrameLayout shade = new FrameLayout(this);
+        shade.setBackgroundColor(0x66000000);
+        shade.setClickable(true);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(12), dp(14), dp(12), dp(12));
+        GradientDrawable background = rounded(0xf51c1b19, 16);
+        background.setStroke(dp(1), GOLD);
+        card.setBackground(background);
+        String filmed = getIntent().getStringExtra("filmedLabel");
+        String current = getIntent().getStringExtra("entryLabel");
+        TextView prompt = caption("Filmed on " + filmed + ". Save it to that day instead?", 15);
+        prompt.setTextColor(Color.WHITE);
+        prompt.setPadding(0,0,0,dp(12));
+        card.addView(prompt, -1, -2);
+        LinearLayout choices = row(card);
+        Button use = button(choices, "Use " + filmed, () -> selectDate(1));
+        use.setBackground(rounded(GOLD, 12));
+        use.setTextColor(DARK);
+        Button keep = button(choices, "Keep " + current, () -> selectDate(2));
+        keep.setBackground(rounded(0xff302e2a, 12));
+        ((LinearLayout.LayoutParams) keep.getLayoutParams()).setMarginStart(dp(8));
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
+        params.setMargins(dp(8),0,dp(8),0);
+        shade.addView(card, params);
+        stage.addView(shade, -1, -1);
+        dateOverlay = shade;
+    }
+
+    private void selectDate(int value) {
+        dateChoice = value;
+        dateOverlay.setVisibility(View.GONE);
+        if (next != null) next.setEnabled(rendered && !askingDate());
+        if (range != null) scrub(range.start, false);
+    }
+
+    private void updatePlay() {
+        if (player == null) return;
+        play.setEnabled(range != null && !askingDate() && export == null);
+        play.setText(player.isPlaying() ? "Pause" :
+            range == null || (!paused && player.getPlaybackState() == Player.STATE_BUFFERING) ? "Loading…" : "Play");
+    }
+
+    private void applySound() {
+        boolean quiet = muted || silentPreview;
+        player.setVolume(quiet ? 0 : 1);
+        player.setAudioAttributes(AudioAttributes.DEFAULT, !quiet);
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, quiet).build());
+        sound.setText(silentPreview ? "Retry audio" : muted ? "Unmute" : "Mute");
+    }
+
+    private void previewWithoutAudio() {
+        if (player == null || paused || muted || silentPreview || askingDate() || export != null) return;
+        silentPreview = true;
+        applySound();
+        resetProgress();
+        if (!dragging) player.play();
+        Toast.makeText(this, "Previewing silently. The saved sound is unchanged.", Toast.LENGTH_SHORT).show();
+    }
+
+    private void resetProgress() {
+        lastFrame = lastProgress = SystemClock.elapsedRealtime();
+        lastPosition = -1;
+    }
+
     @Override protected void onStart() {
         super.onStart();
-        rendered = dragging = false;
+        rendered = dragging = retried = silentPreview = false;
         layoutEditor();
         player = new ExoPlayer.Builder(this).build();
         preview.setPlayer(player);
-        player.setAudioAttributes(AudioAttributes.DEFAULT, true);
-        player.setVolume(muted ? 0 : 1);
+        applySound();
+        player.setVideoFrameMetadataListener((pts, release, format, mediaFormat) -> lastFrame = SystemClock.elapsedRealtime());
         player.addListener(new Player.Listener() {
+            @Override public void onIsPlayingChanged(boolean playing) { updatePlay(); }
+            @Override public void onPlayWhenReadyChanged(boolean ready, int reason) {
+                if (!ready && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
+                    main.post(MomentActivity.this::previewWithoutAudio);
+                updatePlay();
+            }
+            @Override public void onPlaybackSuppressionReasonChanged(int reason) {
+                if (reason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS)
+                    main.post(MomentActivity.this::previewWithoutAudio);
+            }
             @Override public void onPlayerError(PlaybackException error) { fallback(); }
             @Override public void onRenderedFirstFrame() {
                 rendered = true;
-                if (next != null) next.setEnabled(true);
+                if (next != null) next.setEnabled(!askingDate());
             }
             @Override public void onPlaybackStateChanged(int state) {
+                updatePlay();
                 if (state != Player.STATE_READY || range != null || player == null) return;
                 long duration = player.getDuration();
                 if (duration < 500) { fallback(); return; }
@@ -233,7 +330,7 @@ public final class MomentActivity extends Activity {
         next.setTextColor(DARK);
         next.setTextSize(15);
         next.setTypeface(null, android.graphics.Typeface.BOLD);
-        next.setEnabled(rendered);
+        next.setEnabled(rendered && !askingDate());
         controls.addView(next, -1, dp(48));
         Button change = button(null, "Choose a different video", this::finish);
         change.setBackgroundColor(Color.TRANSPARENT);
@@ -290,34 +387,46 @@ public final class MomentActivity extends Activity {
     }
 
     private static String seconds(int n) { return (n / 10) + "." + (n % 10) + "s"; }
-    private static String time(int n) {
-        return String.format(Locale.US, "%d:%02d.%d", n / 600, n / 10 % 60, n % 10);
-    }
-    private void move(int delta) { strip.stop(); scrub(range.start + delta, false); }
     private void resize(int n) { strip.stop(); range.resize(n); updateLength(); scrub(range.start, false); }
 
     private void scrub(int value, boolean moving) {
         if (player == null || range == null) return;
         dragging = moving;
         range.move(value);
-        player.setPlayWhenReady(!paused && !moving);
+        if (moving || paused || askingDate()) player.pause();
         player.seekTo(range.startMs());
+        resetProgress();
+        retried = false;
+        if (!paused && !moving && !askingDate()) player.play();
+        updatePlay();
         strip.clock(range.startMs());
-        enabled(earlier, range.start > 0);
-        enabled(later, range.end() < range.duration);
-        times.setText(time(range.start) + " – " + time(range.end()) + "\n" + time(range.duration) + " total");
     }
 
     private final Runnable clock = new Runnable() {
         @Override public void run() {
             if (player == null || range == null) return;
-            if (!dragging && !paused) {
+            boolean running = !dragging && !paused && !askingDate() && export == null;
+            if (running) {
                 long now = player.getCurrentPosition();
-                if (now >= range.endMs() || player.getPlaybackState() == Player.STATE_ENDED)
+                long elapsed = SystemClock.elapsedRealtime();
+                if (now != lastPosition) { lastPosition = now; lastProgress = elapsed; }
+                if (now >= range.endMs() || player.getPlaybackState() == Player.STATE_ENDED) {
                     player.seekTo(range.startMs());
+                    player.play();
+                }
                 strip.clock(player.getCurrentPosition());
+                if (!player.isPlaying() && !muted && !silentPreview && elapsed - lastProgress > 1800) {
+                    previewWithoutAudio();
+                } else if (elapsed - Math.min(lastProgress, lastFrame) > 5000) {
+                    if (retried) { fallback(); return; }
+                    retried = true;
+                    resetProgress();
+                    player.setMediaItem(MediaItem.fromUri(getIntent().getData()), range.startMs());
+                    player.prepare();
+                    player.play();
+                }
             }
-            main.postDelayed(this, paused || dragging ? 100 : 25);
+            main.postDelayed(this, running ? 30 : 120);
         }
     };
 
@@ -333,7 +442,7 @@ public final class MomentActivity extends Activity {
     }
 
     private void complete(boolean standard) {
-        if (isFinishing() || export != null) return;
+        if (isFinishing() || export != null || (!standard && askingDate())) return;
         if (clipOnly) {
             if (standard) {
                 Toast.makeText(this, "Switch off clip-only upload to use the standard editor.", Toast.LENGTH_LONG).show();
@@ -372,7 +481,7 @@ public final class MomentActivity extends Activity {
                 export = null;
                 progress.dismiss();
                 progress = null;
-                Intent data = new Intent().putExtra("clipOnly", true)
+                Intent data = new Intent().putExtra("dateChoice", dateChoice).putExtra("clipOnly", true)
                     .putExtra("clipUri", uri.toString()).putExtra("clipBytes", bytes)
                     .putExtra("start", 0).putExtra("length", range.length)
                     .putExtra("duration", range.length).putExtra("muted", muted);

@@ -1,5 +1,4 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Icon } from "../icons.jsx";
 import { Opts } from "../ui.jsx";
 import { fmtSec } from "../util.js";
 import { haptic, phone } from "../platform.js";
@@ -46,7 +45,6 @@ export function TrimStrip({ frames, grad, dur, start, len, maxLen, onChange, hea
   const drag = useRef(null);
   const settle = useRef(null);
   const [width, setWidth] = useState(240);
-  const [custom, setCustom] = useState(null);
   const track = timeline(width, dur, len);
   const tiles = visibleTiles(width, track.scale, start, dur);
   const detail = useDetails(url, tiles, dur, shown);
@@ -99,27 +97,8 @@ export function TrimStrip({ frames, grad, dur, start, len, maxLen, onChange, hea
     e.preventDefault();
     move(keys[e.key]);
   }
-  const arrow = dir => (
-    <button className="film-nudge" disabled={dir < 0 ? start <= 0 : start >= track.last}
-      aria-label={dir < 0 ? "Move 0.1 seconds earlier" : "Move 0.1 seconds later"}
-      onClick={() => { haptic("tap"); move(start + dir / 10); }}>
-      <Icon name={dir < 0 ? "chevL" : "chevR"} size={22} />
-    </button>
-  );
   return (
     <div className="film-editor">
-      <div className="hrow between num film-times">
-        {arrow(-1)}
-        <span className="stack">
-          <span>{fmtSec(start)} <span className="muted">–</span> {fmtSec(+(start + len).toFixed(1))}</span>
-          <span className="small muted">{fmtSec(dur)} total</span>
-        </span>
-        {arrow(1)}
-          <label className="num film-duration"><input aria-label="Clip length in seconds" inputMode="decimal" value={custom ?? len.toFixed(1)}
-            onFocus={e => e.target.select()} onChange={e => setCustom(e.target.value)}
-            onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }}
-            onBlur={() => { if (custom?.trim()) length(Number(custom.replace(",", "."))); setCustom(null); }} />s</label>
-      </div>
       <div className="film-row">
         <button className="film-arrow" aria-label="Shorten clip by 0.1 seconds" disabled={len <= 0.5}
           onClick={() => { haptic("tap"); length(len - 0.1); }}>−</button>

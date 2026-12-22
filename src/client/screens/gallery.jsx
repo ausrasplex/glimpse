@@ -9,7 +9,7 @@ const { useState, useEffect, useRef } = React;
 const PAGE = 120;
 const dayOf = (ms) => dayKey(new Date(ms));
 
-export function PhoneGallery({ date, onPick, onClose, onBrowse }) {
+export function PhoneGallery({ date, onPick, onClose, onBrowse, videosOnly }) {
   const anchor = date && date <= todayKey() ? date : null;
   const cut = anchor ? parseKey(addDays(anchor, 1)).getTime() : null;
   const [access, setAccess] = useState("loading");
@@ -68,7 +68,7 @@ export function PhoneGallery({ date, onPick, onClose, onBrowse }) {
 
   const all = newer.concat(older);
   const groups = [];
-  all.forEach((it) => { const k = dayOf(it.taken); const g = groups[groups.length - 1]; if (g && g.day === k) g.items.push(it); else groups.push({ day: k, items: [it] }); });
+  all.filter(it => !videosOnly || it.kind === "video").forEach((it) => { const k = dayOf(it.taken); const g = groups[groups.length - 1]; if (g && g.day === k) g.items.push(it); else groups.push({ day: k, items: [it] }); });
   const firstOlder = older.length ? dayOf(older[0].taken) : null;
 
   return (
@@ -91,7 +91,7 @@ export function PhoneGallery({ date, onPick, onClose, onBrowse }) {
               <button className="btn" onClick={() => phone.openSettings()}>Open settings</button>
             </>
           ) : <button className="btn" onClick={ask}>Allow access</button>}
-          <button className="btn ghost sm" onClick={onBrowse}>Browse files instead</button>
+          {onBrowse && <button className="btn ghost sm" onClick={onBrowse}>Browse files instead</button>}
         </div>
       ) : (
         <div className="scroll" style={{ padding: "0 2px 24px" }}>
@@ -120,10 +120,10 @@ export function PhoneGallery({ date, onPick, onClose, onBrowse }) {
               </div>
             </section>
           ))}
-          {access !== "loading" && !busy && !all.length ? (
+          {access !== "loading" && !busy && !groups.length && !more.older ? (
             <div className="stack gap10" style={{ padding: 40, textAlign: "center", alignItems: "center" }}>
-              <span className="small faint">{anchor ? "No photos or videos from " + dayLabel(anchor) + " or earlier." : "No photos or videos on this phone yet."}</span>
-              <button className="btn ghost sm" onClick={onBrowse}>Browse files instead</button>
+              <span className="small faint">{anchor ? "No photos or videos from " + dayLabel(anchor) + " or earlier." : videosOnly ? "No available videos on this phone." : "No photos or videos on this phone yet."}</span>
+              {onBrowse && <button className="btn ghost sm" onClick={onBrowse}>Browse files instead</button>}
             </div>
           ) : null}
           {err ? <span className="small" style={{ display: "block", padding: 20, color: "var(--danger)" }}>{err}</span> : null}

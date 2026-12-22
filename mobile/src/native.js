@@ -1,6 +1,7 @@
 // The bridge between the Glimpse interface and the phone. Sets window.GlimpseApp, which ../../src/client/platform.js
 // looks for: in a browser it's missing and the interface behaves as the website does.
 import { Capacitor, CapacitorHttp, registerPlugin } from "@capacitor/core";
+import { captureSnapshot, restoreCapture } from "../../src/client/offline.js";
 import { App } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
 import { Haptics, ImpactStyle, NotificationType } from "@capacitor/haptics";
@@ -25,6 +26,14 @@ const DAY = 22 * 3600e3;
 export const MIN_SERVER_API = 1;
 const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
+// Bind the offline project list to the exact authenticated session, even when
+// two accounts use the same server. No token is written to the snapshot.
+async function sessionTag(server, token) {
+  const bytes = new TextEncoder().encode(JSON.stringify([server, token]));
+  return b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+}
+const offlineKey = "glimpse.capture.v1";
+let previousSnapshot = "";
 let ssoVerifier = null;
 const g = {
   native: Capacitor.isNativePlatform(),
@@ -39,17 +48,44 @@ const g = {
     this.server = s.value || "";
     this.token = this.server ? await SecureStorage.get("token:" + this.server).catch(() => null) : null;
   },
+  async rememberCapture(db) {
+    const { server, token } = this;
+    if (!server || !token || !this.native) return;
+    const data = captureSnapshot(db);
+    if (!data) return;
+    const tag = await sessionTag(server, token);
+    const packed = JSON.stringify({ tag, data });
+    if (token !== this.token || server !== this.server || previousSnapshot === packed) return;
+    await SecureStorage.setItem(offlineKey, packed);
+    previousSnapshot = packed;
+  },
+  async offlineCapture() {
+    const { server, token } = this;
+    if (!server || !token || !this.native) return null;
+    try {
+      const stored = JSON.parse(await SecureStorage.getItem(offlineKey));
+      if (!stored || stored.tag !== await sessionTag(server, token) || token !== this.token || server !== this.server) return null;
+      return restoreCapture(stored.data);
+    } catch { return null; }
+  },
+  clearCapture() {
+    previousSnapshot = "";
+    return SecureStorage.remove(offlineKey).catch(() => {});
+  },
   async setServer(url) {
+    await this.clearCapture();
     this.server = url;
     this.token = null; this.fileKey = null;
     await Preferences.set({ key: "server", value: url });
   },
   async forgetServer() {
+    await this.clearCapture();
     if (this.server) await SecureStorage.remove("token:" + this.server).catch(() => {});
     await Preferences.remove({ key: "server" });
     this.server = ""; this.token = null; this.fileKey = null;
   },
   setToken(t) {
+    if (t !== this.token) this.clearCapture();
     this.token = t || null;
     if (!t) { this.fileKey = null; reminders.clear(); }
     const k = "token:" + this.server;
@@ -147,7 +183,7 @@ const g = {
     pruneQueue: keep => Media.pruneQueue({ keep }),
     pinClip: (uri, size, tree) => Media.pinClip({ uri, size, tree }),
     releaseClip: name => Media.releaseClip({ name }),
-    editMoment: (uri, maximum, start = -1, length = 10, muted = false) => Media.editMoment({ uri, maximum, start, length, muted }),
+    editMoment: (uri, maximum, start = -1, length = 10, muted = false, dates = {}) => Media.editMoment({ uri, maximum, start, length, muted, ...dates }),
     frames: (uri, times, width, exact = false) => Media.frames({ uri, times, width, exact }).then((r) => r.frames)
   },
   // A phone file as a link the page can play or show (served by MediaWebViewClient, with seeking).

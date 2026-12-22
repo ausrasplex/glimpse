@@ -141,8 +141,35 @@ export function AppProvider({ initial, children }) {
     depth: stack.length
   };
 
+  // Only reconnect on offline Home. Replacing the project list in the middle
+  // of filming could discard the selected project, note or native editor result.
+  const reconnect = useCallback(async signal => {
+    const current = dbRef.current;
+    if (!current?.offline || signal.aborted) return;
+    const { server, token } = app;
+    const active = () => !signal.aborted && app.server === server && app.token === token && current === dbRef.current;
+    try {
+      await app.checkCompatibility();
+      if (!active()) return;
+      const next = await api("/api/bootstrap", { signal });
+      if (!active()) return;
+      if (!next?.session?.userId || next.session.userId !== current.session.userId) {
+        window.location.replace("/");
+        return;
+      }
+      setDb(normalize(next));
+    } catch (error) {
+      if (!active()) return;
+      if (error.status === 401 || error.status === 403) {
+        app.setToken(null);
+        window.location.replace("/");
+      } else throw error;
+    }
+  }, []);
+
   // While uploads, conversions or renders are running, keep the data fresh.
   useEffect(() => {
+    if (db?.offline) return;
     let pendingSince = 0;
     const t = setInterval(() => {
       const d = dbRef.current;
@@ -171,7 +198,7 @@ export function AppProvider({ initial, children }) {
     const back = () => { if (!document.hidden && dbRef.current) refresh(); };
     document.addEventListener("visibilitychange", back);
     return () => { clearInterval(t); clearInterval(slow); clearInterval(pulse); document.removeEventListener("visibilitychange", back); };
-  }, [refresh, toast]);
+  }, [refresh, toast, db?.offline]);
 
   // Keep the capture draft with its saved upload, so a reloaded page can pick up where it left off.
   useEffect(() => {
@@ -181,19 +208,22 @@ export function AppProvider({ initial, children }) {
   }, [draft]);
 
   const meUser = db ? S.me(db) : null;
+  useEffect(() => {
+    if (meUser && !db.offline && app?.rememberCapture) app.rememberCapture(db).catch(() => {});
+  }, [db]);
   const [outbox, setOutbox] = useState([]);
   const queue = useRef(null);
   useEffect(() => {
     setOutbox([]);
-    if (!app?.native || !meUser || !app.token) return;
+    if (!app?.native || !meUser || !app.token || db.offline) return;
     queue.current = watchQueue(app, meUser.id, api, refresh, setOutbox);
     return () => { queue.current.stop(); queue.current = null; };
-  }, [meUser?.id, app?.server, app?.token, refresh]);
+  }, [meUser?.id, app?.server, app?.token, refresh, db?.offline]);
   const accent = meUser ? S.prefs(db, meUser.id).accent : "#E8A33D";
   // The app: keep the phone's reminder notifications in step with the reminders (and whether today's glimpse is in).
   if (app && app.reminders) app.syncReminders = () => {
     const d = dbRef.current, u = d && S.me(d);
-    if (!u) return;
+    if (!u || d.offline) return;
     const t = todayKey();
     app.reminders.sync(d.reminders.filter((r) => r.userId === u.id), d.entries.some((e) => e.authorId === u.id && e.date === t)).catch(() => {});
   };
@@ -218,7 +248,7 @@ export function AppProvider({ initial, children }) {
     if (meUser && nav.current.name !== "home") { nav.reset("home"); return true; }
     return false;
   };
-  const value = { outbox, retrySync: (id, discard) => queue.current?.retry(id, discard), db, setDb, refresh, act, local, actSoon, nav, toast, toastState, setToast, me: meUser, draft, setDraft, mashDraft, setMashDraft, accent };
+  const value = { reconnect, outbox, retrySync: (id, discard) => queue.current?.retry(id, discard), db, setDb, refresh, act, local, actSoon, nav, toast, toastState, setToast, me: meUser, draft, setDraft, mashDraft, setMashDraft, accent };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

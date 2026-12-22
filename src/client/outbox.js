@@ -109,7 +109,7 @@ export async function queueCapture(app, owner, draft, job, args) {
     const current = JSON.parse(localStorage.getItem(key));
     if (current) localStorage.setItem(key, JSON.stringify({ ...current, session }));
   };
-  if (!item.mediaId && !job.error) liveJobs.set(key, job);
+  if (!item.mediaId && !job.error && !job.deferred) liveJobs.set(key, job);
   changed();
 }
 

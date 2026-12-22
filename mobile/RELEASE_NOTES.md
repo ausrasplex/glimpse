@@ -1,11 +1,13 @@
 ## Glimpse 0.3.0 · Native editor preview
 
-- Pick a local Android video and swipe the filmstrip beneath a fixed selection. Use the arrows above the strip to move by 0.1 seconds. Shorten or lengthen the clip by 0.1 seconds with − and + at the ends of the strip, or pick a Quick length preset.
+- Pick a local Android video and swipe the filmstrip beneath a fixed selection. Shorten or lengthen the clip by 0.1 seconds with − and + at the ends of the strip, or pick a Quick length preset.
+- The filmed date prompt pauses the preview until you choose a date. Tap the duration on the preview to enter a custom length.
+- The Android preview can play silently when another app holds audio focus. This does not mute the saved video. The player retries if frames stop advancing.
 - Loop, mute and change the length locally. By default, choose **Next** to start the original upload and add a note. **Adjust moment** reopens the selection without starting a second upload.
 - Cancelling in the native editor leaves the video on your phone. Switching to the standard editor, including automatic fallback on a playback failure, starts the usual background upload.
 - For new camera and gallery videos, turn on **Upload selected clip only** before choosing **Next**. Confirm the export and keep Glimpse open until Note & mood appears. Glimpse uploads the short MP4. Muting removes audio from that export.
 - In this mode the original stays on your phone. Future edits are limited to the uploaded clip. Cancelled or failed exports do not start an upload. To upload the original instead, turn off clip-only mode.
 
-- Save phone videos while disconnected in an already signed-in session. Home shows queued entries. Reopen Glimpse when connected to resume unfinished work. Opening the app from scratch still requires a connection.
+- Save phone videos while disconnected in an already signed-in session. Home shows queued entries. Reopen Glimpse when connected to resume unfinished work. After one online session on this build, launch offline to add videos to active projects. Reconnect from Home to verify your account and resume the queue. Signing out clears offline access.
 - Pending videos use internal storage by default. Choose a writable local folder under Profile → Temporary upload storage to use an SD card or USB drive. Temporary files in a shared folder are visible outside Glimpse. Keep the drive connected until upload and cleanup finish.
 - The app keeps a temporary copy while upload is pending, then removes it when the server confirms receipt. Gallery originals are untouched. Removal from a disconnected drive may be delayed until a later app start with the drive attached.

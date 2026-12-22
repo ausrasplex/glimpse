@@ -457,6 +457,9 @@ public class GlimpseMediaPlugin extends Plugin {
             .putExtra("start", call.getInt("start", -1).intValue())
             .putExtra("length", call.getInt("length", 10).intValue())
             .putExtra("muted", call.getBoolean("muted", false).booleanValue());
+        String filmed = call.getString("filmedLabel");
+        String entry = call.getString("entryLabel");
+        if (filmed != null && entry != null) intent.putExtra("filmedLabel", filmed).putExtra("entryLabel", entry);
         startActivityForResult(call, intent, "momentResult");
     }
 
@@ -471,6 +474,7 @@ public class GlimpseMediaPlugin extends Plugin {
             for (String key : new String[]{"start", "length", "duration"})
                 out.put(key, data.getIntExtra(key, -1));
             out.put("muted", data.getBooleanExtra("muted", false));
+            out.put("dateChoice", data.getIntExtra("dateChoice", 0));
             out.put("standard", data.getBooleanExtra("standard", false));
             if (data.getBooleanExtra("clipOnly", false)) {
                 out.put("clipOnly", true);

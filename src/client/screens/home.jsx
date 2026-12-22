@@ -1,4 +1,6 @@
 import React from "react";
+import { app } from "../platform.js";
+import { records } from "../outbox.js";
 import { useApp } from "../store.jsx";
 import { Icon } from "../icons.jsx";
 import { Screen, Avatar, Thumb, PlayBadge, ClipView } from "../ui.jsx";
@@ -208,6 +210,75 @@ function OnThisDay({ groups }) {
       </div>
       {groups.length > 1 ? <span className="small faint">Also from {groups.slice(1).map((x) => x.years + " years ago").join(", ")}.</span> : null}
     </div>
+  );
+}
+
+export function OfflineHome() {
+  const { db, me, nav, setDraft, reconnect } = useApp();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const request = React.useRef(null);
+  const pending = records(localStorage, app.server, me.id);
+  const retry = React.useCallback(async (manual = false) => {
+    if (request.current || (!manual && (document.hidden || navigator.onLine === false))) return;
+    const controller = new AbortController();
+    request.current = controller;
+    const timer = setTimeout(() => controller.abort(), 20000);
+    setBusy(true);
+    try { await reconnect(controller.signal); }
+    catch (error) {
+      if (manual || error.old) setMessage(error.old ? "Update your Glimpse server to reconnect." : "Server unavailable. Try again when connected.");
+    } finally {
+      clearTimeout(timer);
+      if (request.current === controller) {
+        if (manual && controller.signal.aborted) setMessage("Connection timed out. Try again.");
+        request.current = null;
+        setBusy(false);
+      }
+    }
+  }, [reconnect]);
+  React.useEffect(() => {
+    const check = () => retry();
+    check();
+    const timer = setInterval(check, 30000);
+    window.addEventListener("online", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("online", check);
+      document.removeEventListener("visibilitychange", check);
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [retry]);
+  const capture = project => {
+    request.current?.abort();
+    setDraft({ presetProjectId: project.id, date: todayKey() });
+    nav.go("capture");
+  };
+  return (
+    <Screen>
+      <div className="scroll pad stack gap20" style={{ paddingBlock: 26 }}>
+        <div className="stack gap8">
+          <span className="sec" style={{ color: "var(--accent)" }}>Offline · Glimpse</span>
+          <strong style={{ fontSize: 24 }}>Save a moment</strong>
+          <span className="small muted">Record or choose a video on this phone. Return here to sync when your server is available.</span>
+        </div>
+        <div className="card stack gap10" style={{ padding: 16 }}>
+          <strong>{pending.length} waiting to sync</strong>
+          {pending.map(row => <span key={row.id} className="small muted">{S.project(db, row.args.projectIds[0])?.name || "Project"} · {row.args.date} · {row.args.len}s</span>)}
+          <button className="btn outline sm" disabled={busy} onClick={() => retry(true)}>{busy ? "Connecting…" : "Reconnect"}</button>
+          {message && <span className="small muted" role="status">{message}</span>}
+        </div>
+        <div className="stack gap10">
+          <span className="sec">Choose a project</span>
+          {!db.projects.length && <span className="small muted">Connect to your server to create or join a project.</span>}
+          {db.projects.map(p => <button key={p.id} className="btn ghost" onClick={() => capture(p)}>
+            <Icon name="camera" size={18} /><span className="ellipsis">{p.name}</span>
+          </button>)}
+        </div>
+      </div>
+    </Screen>
   );
 }
 

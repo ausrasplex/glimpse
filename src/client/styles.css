@@ -250,7 +250,6 @@ textarea.input { resize: none; line-height: 1.45; }
 
 /* A stationary trim window over a native, momentum-scrolling filmstrip. */
 .film-editor { display: grid; margin-top: -10px; gap: 8px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
-.film-times { font-size: 13px; font-weight: 650; margin-inline: -12px; text-align: center; flex-wrap: wrap; gap: 4px; }
 .film-row { position: relative; margin-inline: -20px; height: 64px; background: var(--raised); overflow: hidden; }
 .film-arrow { font-size: 24px; display: grid; place-items: center; position: absolute; inset-block: 0; width: 44px; z-index: 1; background: rgba(23,22,21,.78); border: 0; padding: 0; touch-action: manipulation; }
 .film-arrow:first-child { left: 0; }
@@ -266,6 +265,5 @@ textarea.input { resize: none; line-height: 1.45; }
 .film-tile { position: absolute; inset-block: 0; }
 .film-selection { pointer-events: none; position: absolute; inset-block: 0; left: 50%; transform: translateX(-50%); border-radius: 5px; box-shadow: 0 0 0 500px rgba(0,0,0,.48), inset 0 0 0 4px var(--accent); overflow: hidden; }
 .film-selection span { position: absolute; left: 0; top: 4px; bottom: 4px; width: 2px; background: white; box-shadow: 0 0 4px #0009; }
-.film-nudge { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; touch-action: manipulation; }
 .film-duration { color: var(--accent); font-size: 13px; white-space: nowrap; }
 .film-duration input { width: 6.5ch; background: transparent; color: inherit; border: 0; font: inherit; text-align: right; padding: 8px 2px; }
