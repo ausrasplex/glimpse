@@ -445,6 +445,29 @@ public class GlimpseMediaPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void previewSequence(PluginCall call) {
+        JSArray cuts = call.getArray("cuts");
+        String server = call.getString("server", "");
+        String key = call.getString("key", "");
+        Uri host = Uri.parse(server);
+        if (cuts == null || cuts.length() < 1 || cuts.length() > 365 || cuts.toString().length() > 120000
+                || key.isEmpty() || host.getHost() == null || host.getQuery() != null || host.getFragment() != null
+                || !("https".equals(host.getScheme()) || "http".equals(host.getScheme()))) {
+            call.reject("Invalid preview");
+            return;
+        }
+        work.execute(() -> ClipExport.prune(getContext()));
+        Intent intent = new Intent(getContext(), SequenceActivity.class)
+            .putExtra("server", server).putExtra("key", key).putExtra("cuts", cuts.toString());
+        startActivityForResult(call, intent, "sequenceResult");
+    }
+
+    @ActivityCallback
+    private void sequenceResult(PluginCall call, ActivityResult result) {
+        if (call != null) call.resolve();
+    }
+
+    @PluginMethod
     public void editMoment(PluginCall call) {
         Uri uri = Uri.parse(call.getString("uri", ""));
         if (!"content".equals(uri.getScheme()) || !"media".equals(uri.getAuthority())) {

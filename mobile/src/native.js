@@ -183,6 +183,10 @@ const g = {
     pruneQueue: keep => Media.pruneQueue({ keep }),
     pinClip: (uri, size, tree) => Media.pinClip({ uri, size, tree }),
     releaseClip: name => Media.releaseClip({ name }),
+    previewSequence: cuts => {
+      if (!g.fileKey || !g.server) throw new Error("No media session");
+      return Media.previewSequence({ server: g.server, key: g.fileKey, cuts });
+    },
     editMoment: (uri, maximum, start = -1, length = 10, muted = false, dates = {}) => Media.editMoment({ uri, maximum, start, length, muted, ...dates }),
     frames: (uri, times, width, exact = false) => Media.frames({ uri, times, width, exact }).then((r) => r.frames)
   },

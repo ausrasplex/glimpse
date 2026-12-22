@@ -1,3 +1,4 @@
+import { NativeSequence } from "./nativeSequence.jsx";
 import React, { useEffect, useState } from "react";
 import { useApp } from "../store.jsx";
 import { Sheet, Confirm } from "../ui.jsx";
@@ -75,6 +76,7 @@ export function ClipInfo({ entry, clip, onClose }) {
         ["Filmed", m.takenAt ? local(m.takenAt) : m.takenDay && fullDay(m.takenDay)],
         ["Uploaded", m.createdAt && local(m.createdAt)], ["Uploaded by", S.user(db, m.ownerId)?.name]
       ]} />
+      <NativeSequence entries={[entry]} />
       <span className="sec">Original video</span>
       <Rows items={[
         ["Filename", info?.fileName], ["Duration", fmtSec(m.duration)], ["Resolution", m.width && m.height ? m.width + " × " + m.height : null],
