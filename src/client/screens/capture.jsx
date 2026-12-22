@@ -333,6 +333,35 @@ export function Trim({ params }) {
   // Filmstrip: local frames while the upload runs, otherwise the server's strip image.
   // Local frames wait for the preview to show (or 1.5s, if it doesn't), then fill in a few at a time.
   const local = d.source === "file" && !!live.video[d.liveId];
+  // A failed phone preview must not keep winning over a ready server copy.
+  // Keep the upload ID and selection intact even if conversion is still pending.
+  const [failedUrl, setFailedUrl] = useState(null);
+  const [blocked, setBlocked] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const useLocal = local && !d.previewFailed;
+  const previewUrl = useLocal ? live.video[d.liveId] : media?.src;
+  const unavailable = !!previewUrl && failedUrl === previewUrl;
+  const fallbackPending = d.previewFailed && !previewUrl;
+  const failPreview = reason => {
+    if (reason === "blocked") { setPlaying(false); setBlocked(true); return; }
+    if (useLocal) {
+      setDraft(cur => cur?.liveId === d.liveId ? { ...cur, previewFailed: true } : cur);
+      if (!media?.src) refresh();
+    } else setFailedUrl(previewUrl);
+  };
+  const retryPreview = () => {
+    setAttempt(n => n + 1);
+    setFailedUrl(null);
+    setBlocked(false);
+    setPlaying(true);
+    if (!media?.src && local) setDraft(cur => ({ ...cur, previewFailed: false }));
+    refresh();
+  };
+  useEffect(() => {
+    setBlocked(false);
+    setFailedUrl(null);
+    setPlaying(true);
+  }, [d.liveId]);
   const grabbing = useRef(null);
   useEffect(() => {
     if (!d.source || d.kind === "photo") return;
@@ -459,7 +488,8 @@ export function Trim({ params }) {
   const cell = dur / n;
   const isPhoto = d.kind === "photo";
   const m = isPhoto ? { kind: "photo", motion: d.motion, thumb: d.thumb || (media && media.thumb), grad: d.grad }
-    : { grad: (local ? null : frames[Math.min(n - 1, Math.floor(start / cell))]) || d.grad, liveId: d.source === "file" ? d.liveId : null, src: media ? media.src : null, thumb: null };
+    : { grad: frames[Math.min(n - 1, Math.floor(start / cell))] || d.grad,
+        liveId: useLocal ? d.liveId : null, src: unavailable ? null : media?.src, thumb: null };
   // The playhead stays between the trim handles: a frame or two past the end (or before a seek lands) doesn't show.
   const tick = (t) => { if (head.current && dur > 0) head.current.style.left = clamp(clamp(t, start, end) / dur * 100, 0, 100) + "%"; };
   // The banner about the filmed day needs room: a smaller preview keeps the trim strip and length buttons on screen.
@@ -501,7 +531,7 @@ export function Trim({ params }) {
       return;
     }
     let thumb = d.thumb || (media && media.thumb) || null;
-    if (d.source === "file" && live.video[d.liveId]) { const f = await grabFrames(live.video[d.liveId], [start + 0.05], 180); thumb = f[0] || thumb; }
+    if (useLocal) { const f = await grabFrames(live.video[d.liveId], [start + 0.05], 180); thumb = f[0] || thumb; }
     // A glimpse goes into the project it was started from.
     setDraft(Object.assign({}, d, { start: +start.toFixed(1), len: +len.toFixed(1), thumb, projectIds: d.projectIds || [d.presetProjectId], date: d.date || todayKey() }));
     nav.go("captureNote");
@@ -513,11 +543,17 @@ export function Trim({ params }) {
       {!editing && !replacing ? <Steps n={1} of={2} /> : null}
       <div className="scroll">
         <div style={{ display: "flex", justifyContent: "center", padding: "20px 0 0" }}>
-          <ClipView m={m} start={start} end={end} playing={playing} loop onClock={tick} onShown={() => setShown(true)} muted={editing ? !!editing.muted : !!d.muted} style={{ width: Math.round(box.w * shrink), height: Math.round(box.h * shrink), maxWidth: "calc(100vw - 40px)", borderRadius: 18 }}>
+          <ClipView key={isPhoto ? "photo" : (previewUrl || "waiting") + attempt} m={m} start={start} end={end} playing={playing && !unavailable && !fallbackPending} loop onPreviewFailure={isPhoto ? undefined : failPreview} onClock={tick} onShown={() => setShown(true)} muted={editing ? !!editing.muted : !!d.muted} style={{ width: Math.round(box.w * shrink), height: Math.round(box.h * shrink), maxWidth: "calc(100vw - 40px)", borderRadius: 18 }}>
             <div style={{ position: "absolute", inset: 0, background: "linear-gradient(to top, rgba(0,0,0,0.55), transparent 45%)", pointerEvents: "none" }} />
-            {shrink === 1 ? <span className="hrow gap6" style={{ position: "absolute", top: 12, left: 12, padding: "3px 9px", borderRadius: 12, background: "rgba(0,0,0,0.5)", fontSize: 11, fontWeight: 600 }}><Icon name={isPhoto ? "image" : "repeat"} size={11} />{isPhoto ? "Photo · plays as a clip" : "Looping selection"}</span> : null}
+            {shrink === 1 ? <span className="hrow gap6" style={{ position: "absolute", top: 12, left: 12, padding: "3px 9px", borderRadius: 12, background: "rgba(0,0,0,0.5)", fontSize: 11, fontWeight: 600 }}><Icon name={isPhoto ? "image" : "repeat"} size={11} />{isPhoto ? "Photo · plays as a clip" : unavailable || fallbackPending ? "Still preview" : "Looping selection"}</span> : null}
             {!editing && !replacing && !isPhoto ? <button className="iconbtn" aria-label={d.muted ? "Unmute this clip" : "Mute this clip"} aria-pressed={!!d.muted} onClick={() => { haptic("tap"); setDraft((cur) => Object.assign({}, cur, { muted: !cur.muted })); }} style={{ position: "absolute", top: 8, right: 8, width: 34, height: 34, background: "rgba(0,0,0,0.5)", border: "none", zIndex: 1 }}><Icon name={d.muted ? "mute" : "volume"} size={16} color={d.muted ? "var(--accent)" : "#F2EFE9"} /></button> : null}
-            <button aria-label={playing ? "Pause" : "Play"} onClick={() => setPlaying(!playing)} style={{ position: "absolute", top: "50%", left: "50%", transform: "translate(-50%,-50%)", width: 52, height: 52, borderRadius: "50%", background: "rgba(0,0,0,0.4)", border: "none", display: "flex", alignItems: "center", justifyContent: "center", color: "#F2EFE9", opacity: playing ? 0.35 : 1 }}><Icon name={playing ? "pause" : "play"} size={20} /></button>
+            {unavailable || fallbackPending ? (
+              <div role="status" className="stack gap8" style={{ position: "absolute", top: "50%", left: "50%", transform: "translate(-50%,-50%)", width: "90%", textAlign: "center", padding: 10, borderRadius: 12, background: "rgba(0,0,0,0.75)", fontSize: 13 }}>
+                <span>{unavailable || d.uploadErr || media?.status === "FAILED" ? "Video preview unavailable" : "Waiting for server preview…"}</span>
+                <button className="chipbtn" onClick={retryPreview}>Retry preview</button>
+              </div>
+            ) : <button aria-label={playing ? "Pause" : "Play"} onClick={() => { setBlocked(false); setPlaying(!playing); }} style={{ position: "absolute", top: "50%", left: "50%", transform: "translate(-50%,-50%)", width: 52, height: 52, borderRadius: "50%", background: "rgba(0,0,0,0.4)", border: "none", display: "flex", alignItems: "center", justifyContent: "center", color: "#F2EFE9", opacity: playing ? 0.35 : 1 }}><Icon name={playing ? "pause" : "play"} size={20} /></button>}
+            {blocked && <span style={{ position: "absolute", bottom: "20%", width: "100%", textAlign: "center" }}>Tap play to preview</span>}
             <span className="hrow between num" style={{ position: "absolute", left: 12, right: 12, bottom: 12, fontSize: 12, fontWeight: 700 }}><span>{isPhoto ? "" : fmtSec(start)}{d.muted && !editing && !isPhoto ? " · muted" : ""}</span><span style={{ color: "var(--accent)" }}>{len.toFixed(1)}s</span></span>
           </ClipView>
         </div>
@@ -666,7 +702,7 @@ export function NoteMood() {
       <div className="scroll pad stack gap20" style={{ paddingTop: 20 }}>
         <FilmedBanner d={d} setDraft={setDraft} />
         <div className="hrow gap14" style={{ alignItems: "stretch" }}>
-          <ClipView muted m={{ grad: d.grad, thumb: d.thumb, liveId: d.source === "file" ? d.liveId : null, src: d.mediaId && S.media(db, d.mediaId) ? S.media(db, d.mediaId).src : null, kind: d.kind, motion: d.motion }} start={d.start} end={d.start + d.len} playing loop style={{ width: 110, height: 150, borderRadius: 14 }} />
+          <ClipView muted m={{ grad: d.grad, thumb: d.thumb, liveId: d.source === "file" && !d.previewFailed ? d.liveId : null, src: d.mediaId && S.media(db, d.mediaId) ? S.media(db, d.mediaId).src : null, kind: d.kind, motion: d.motion }} start={d.start} end={d.start + d.len} playing loop style={{ width: 110, height: 150, borderRadius: 14 }} />
           <div className="stack gap8" style={{ flex: 1, minWidth: 0 }}>
             <div className="hrow between gap8">
               <span className="stack gap2" style={{ minWidth: 0 }}><span className="small muted">Entry date</span><span style={{ fontSize: 14, fontWeight: 700 }}>{date === todayKey() ? "Today · " + dayLabel(date) : relDay(date)}</span></span>

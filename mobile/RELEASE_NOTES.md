@@ -1,3 +1,2 @@
-- Admins can open Settings → Server logs to review upload speeds, processing times and render history.
-- Filter events, inspect failures, retry eligible jobs and copy matching records as CSV.
-- Requires the Glimpse server and worker with Server Logs installed. History begins after the server upgrade.
+- Pick the moment switches to the server video if the local preview fails or stops showing frames.
+- Keep the same trim and mute settings while waiting for the server copy. Retry preview without starting a new upload.
