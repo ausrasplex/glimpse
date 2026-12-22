@@ -1,0 +1,54 @@
+name: Publish verified Glimpse 0.3.0
+on:
+  push:
+    branches: ["chatgpt/publish-0.3.0-5e8f60e"]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TARGET: 5e8f60ef439c884978781a31691d825668042a50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5e8f60ef439c884978781a31691d825668042a50
+          persist-credentials: false
+      - name: Check signed Android artifact and previous release certificate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^{tree})" = "76808353b9c54881f6cd58caf56f42646da4f881"
+          test "$(node -p 'require("./mobile/package.json").version')" = 0.3.0
+          gh api repos/ausrasplex/glimpse/actions/artifacts/17524878363/zip > signed.zip
+          echo '889715eccac21d99e2bbd09b33127b55c8c44950203a26dfc25be5b8ae0917dc  signed.zip' | sha256sum -c -
+          unzip -q signed.zip -d out
+          (cd out && sha256sum -c glimpse-0.3.0.apk.sha256)
+          gh release download app-v0.2.6 -p 'glimpse-0.2.6.apk' -D previous
+          bin=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1 | xargs dirname)
+          for v in previous/glimpse-0.2.6 out/glimpse-0.3.0; do
+            "$bin/apksigner" verify --print-certs "$v.apk" > "$v.cert"
+            grep 'Signer #1 certificate SHA-256 digest:' "$v.cert" > "$v.sha"
+            "$bin/aapt" dump badging "$v.apk" > "$v.info"
+            head -n 1 "$v.info"
+          done
+          cmp previous/*.sha out/*.sha
+          node <<'JS'
+          const read = p => require("fs").readFileSync(p+".info","utf8").match(/^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'/);
+          const a=read("previous/glimpse-0.2.6"), b=read("out/glimpse-0.3.0");
+          if(a[1]!==b[1] || +b[2]<=+a[2] || b[3]!=="0.3.0") process.exit(1);
+          JS
+      - name: Release Android APK and confirm public downloads
+        run: |
+          set -euo pipefail
+          { cat mobile/RELEASE_NOTES.md; echo; echo "SHA-256: $(cut -d' ' -f1 out/glimpse-0.3.0.apk.sha256)"; } > notes.md
+          gh release create app-v0.3.0 --target "$TARGET" --title 'Glimpse for Android 0.3.0' --notes-file notes.md --latest out/*.apk out/*.sha256
+          mkdir public
+          cd public
+          for name in glimpse-0.3.0.apk glimpse-0.3.0.apk.sha256; do
+            curl -fsSL --retry 5 --retry-all-errors -o "$name" "https://github.com/ausrasplex/glimpse/releases/download/app-v0.3.0/$name"
+          done
+          sha256sum -c glimpse-0.3.0.apk.sha256
+          cmp glimpse-0.3.0.apk ../out/glimpse-0.3.0.apk
