@@ -143,7 +143,8 @@ const g = {
     thumbs: (items, size) => Media.thumbnails({ items: items.map((i) => ({ id: i.id, uri: i.uri, kind: i.kind })), size: size || 256 })
       .then((r) => { const out = {}; Object.keys(r.paths).forEach((k) => { out[k] = Capacitor.convertFileSrc(r.paths[k]); }); return out; }),
     record: () => Media.record().then((r) => (r.cancelled ? null : phoneFile(r))),
-    frames: (uri, times, width) => Media.frames({ uri, times, width }).then((r) => r.frames)
+    editMoment: (uri, maximum, start = -1, length = 10, muted = false) => Media.editMoment({ uri, maximum, start, length, muted }),
+    frames: (uri, times, width, exact = false) => Media.frames({ uri, times, width, exact }).then((r) => r.frames)
   },
   // A phone file as a link the page can play or show (served by MediaWebViewClient, with seeking).
   localUrl: (uri) => "/_glimpse_media_/?uri=" + encodeURIComponent(uri),

@@ -1,3 +1,4 @@
+import { nativeTrim } from "../nativeTrim";
 import { TrimStrip } from "./trimStrip.jsx";
 import React from "react";
 import { useApp, live } from "../store.jsx";
@@ -336,7 +337,22 @@ export function Trim({ params }) {
   // A different video, or leaving: stop filling the strip with the old one's frames.
   useEffect(() => () => { grabbing.current = null; setFrames([]); setShown(false); }, [d.liveId]);
 
-  const onFile = (f, type) => {
+  const choosing = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const onFile = async (f, type) => {
+    if (choosing.current) return;
+    let choice;
+    if (phone?.editMoment && f.uri && !replacing && !editing) {
+      choosing.current = true;
+      const maximum = Math.floor(clipMaxOf(db.server.clipLimit) * 10);
+      try {
+        choice = nativeTrim(await phone.editMoment(f.uri, maximum), maximum);
+      } catch {
+        if (mounted.current) toast("Opening the standard video editor.", null, "warn");
+      } finally { choosing.current = false; }
+      if (!mounted.current || choice?.action === "cancel") return;
+    }
     abandon(draft);
     const url = localUrl(f);
     const key = uid("v");
@@ -344,10 +360,20 @@ export function Trim({ params }) {
     const base = keep(draft || {});
     const job = startUpload(key, f, type || f.type, setDraft);
     job.promise.then(() => refresh(), () => {});
-    // Straight away: the upload has started, and the video opens for trimming as soon as its length is known.
+    // The native editor has returned. Standard editing can continue during the upload.
     setDraft(Object.assign({}, base, { source: "opening", liveId: key, kind: "video", fileName: f.name, size: f.size, uploadPct: job.pct, uploadId: job.uploadId, mediaId: job.mediaId, bg: !!f.uri }));
     const mine = (o) => setDraft((cur) => (cur && cur.liveId === key ? Object.assign({}, cur, o) : cur));
     filmedDay(f, "video").then((day) => { if (day) mine({ filmedHint: day }); });
+    if (choice?.selection) {
+      const selected = choice.selection;
+      mine({ source: "file", grad: GRADS[0], orient: orientOf(f.width, f.height), ...selected });
+      if (choice.action === "confirm") {
+        mine({ nativeTrim: true, projectIds: d.projectIds || [base.presetProjectId], date: base.date || todayKey() });
+        noteStill(key, f.uri, selected.start, setDraft);
+        nav.go("captureNote");
+      }
+      return;
+    }
     let settled = false;
     const ready = (dur, w, h) => {
       settled = true;
@@ -615,6 +641,12 @@ export function resolveMood(db, ownerId, mood, custom, customColor) {
   return { mood: c, newColor: customColor || pool[hash % pool.length].color };
 }
 
+function noteStill(key, uri, start, setDraft) {
+  phone.frames(uri, [start], 180, true).then(([thumb]) => {
+    if (thumb) setDraft(cur => cur?.liveId === key && cur.nativeTrim && cur.start === start ? { ...cur, thumb } : cur);
+  }).catch(() => {});
+}
+
 export function NoteMood() {
   const { db, act, nav, draft, setDraft, me, toast } = useApp();
   const d = draft || {};
@@ -626,6 +658,18 @@ export function NoteMood() {
   const [dateOpen, setDateOpen] = useState(false);
   if (!d.source || !d.projectIds) return <Redirect to="capture" />;
   const date = d.date || todayKey();
+  const editAgain = async () => {
+    const uri = uploads[d.liveId]?.file?.uri;
+    const maximum = Math.floor(clipMaxOf(db.server.clipLimit) * 10);
+    let choice;
+    try {
+      choice = nativeTrim(await phone.editMoment(uri, maximum, Math.round(d.start * 10), Math.round(d.len * 10), d.muted), maximum);
+    } catch { choice = { action: "standard" }; }
+    if (choice.action === "cancel") return;
+    setDraft(cur => cur?.liveId === d.liveId ? { ...cur, ...choice.selection, note, mood, thumb: null, nativeTrim: choice.action === "confirm" } : cur);
+    if (choice.action === "standard") nav.back();
+    else noteStill(d.liveId, uri, choice.selection.start, setDraft);
+  };
   const names = d.projectIds.map((id) => S.project(db, id));
   const save = async () => {
     if (saving) return;
@@ -649,18 +693,20 @@ export function NoteMood() {
   };
   return (
     <Screen>
-      <TopBar title="Note & mood" sub="New entry · Step 2 of 2 · both optional" backLabel="Back to trim" onBack={() => { setDraft(Object.assign({}, d, { note, mood })); nav.back(); }} />
+      <TopBar title="Note & mood" sub="New entry · Step 2 of 2 · both optional" backLabel="Back to trim" onBack={() => { setDraft(Object.assign({}, d, { note, mood, nativeTrim: false })); nav.back(); }} />
       <Steps n={2} of={2} />
       <div className="scroll pad stack gap20" style={{ paddingTop: 20 }}>
         <FilmedBanner d={d} setDraft={setDraft} />
         <div className="hrow gap14" style={{ alignItems: "stretch" }}>
-          <ClipView muted m={{ grad: d.grad, thumb: d.thumb, liveId: d.source === "file" && !d.previewFailed ? d.liveId : null, src: d.mediaId && S.media(db, d.mediaId) ? S.media(db, d.mediaId).src : null, kind: d.kind, motion: d.motion }} start={d.start} end={d.start + d.len} playing loop style={{ width: 110, height: 150, borderRadius: 14 }} />
+          {d.nativeTrim ? <Thumb m={d} style={{ width: 110, height: 150, borderRadius: 14 }} /> :
+          <ClipView muted m={{ grad: d.grad, thumb: d.thumb, liveId: d.source === "file" && !d.previewFailed ? d.liveId : null, src: d.mediaId && S.media(db, d.mediaId) ? S.media(db, d.mediaId).src : null, kind: d.kind, motion: d.motion }} start={d.start} end={d.start + d.len} playing loop style={{ width: 110, height: 150, borderRadius: 14 }} />}
           <div className="stack gap8" style={{ flex: 1, minWidth: 0 }}>
             <div className="hrow between gap8">
               <span className="stack gap2" style={{ minWidth: 0 }}><span className="small muted">Entry date</span><span style={{ fontSize: 14, fontWeight: 700 }}>{date === todayKey() ? "Today · " + dayLabel(date) : relDay(date)}</span></span>
               <button className="chipbtn" onClick={() => setDateOpen(true)}>Change</button>
             </div>
             <span className="small faint num">{d.len.toFixed(1)}s{d.muted && d.kind !== "photo" ? " · muted" : ""}</span>
+            {d.nativeTrim && phone?.editMoment && uploads[d.liveId]?.file?.uri ? <button className="chipbtn" disabled={saving} onClick={editAgain}>Adjust moment</button> : null}
             <span className="sec" style={{ fontSize: 10.5 }}>Adding to</span>
             <div className="hrow wrap gap6">
               {names.map((p) => { const x = S.myProjects(db, me.id).find((y) => y.p.id === p.id); const col = x ? x.cat.color : "#5BA3A0"; return <span key={p.id} className="tag" style={{ background: hexA(col, 0.15), color: col, fontSize: 11.5, padding: "4px 9px" }}><span className="dot" style={{ width: 6, height: 6, background: col }} />{p.name}</span>; })}

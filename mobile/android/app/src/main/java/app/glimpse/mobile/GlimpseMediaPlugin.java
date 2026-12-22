@@ -253,6 +253,8 @@ public class GlimpseMediaPlugin extends Plugin {
     @PluginMethod
     public void frames(PluginCall call) {
         final String uri = call.getString("uri");
+        final int option = call.getBoolean("exact", false) ? android.media.MediaMetadataRetriever.OPTION_CLOSEST
+            : android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC;
         final JSONArray times = call.getArray("times");
         final int width = Math.max(32, Math.min(720, call.getInt("width", 120)));
         if (uri == null || times == null) {
@@ -269,8 +271,8 @@ public class GlimpseMediaPlugin extends Plugin {
                     // Android 8.1+: decode straight to a small bitmap. A full-size frame from a 4K video is ~30 MB each,
                     // slow to make and it starves the trim preview of the phone's video decoder while the strip fills in.
                     Bitmap b = android.os.Build.VERSION.SDK_INT >= 27
-                        ? mr.getScaledFrameAtTime(us, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, width, width * 4)
-                        : mr.getFrameAtTime(us, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                        ? mr.getScaledFrameAtTime(us, option, width, width * 4)
+                        : mr.getFrameAtTime(us, option);
                     if (b == null) {
                         out.put(JSONObject.NULL);
                         continue;
@@ -440,5 +442,36 @@ public class GlimpseMediaPlugin extends Plugin {
                 call.reject("Couldn't open the video you just filmed: " + e.getMessage());
             }
         });
+    }
+
+    @PluginMethod
+    public void editMoment(PluginCall call) {
+        Uri uri = Uri.parse(call.getString("uri", ""));
+        if (!"content".equals(uri.getScheme()) || !"media".equals(uri.getAuthority())) {
+            call.reject("Expected a local MediaStore video");
+            return;
+        }
+        Intent intent = new Intent(getContext(), MomentActivity.class).setData(uri)
+            .putExtra("maximum", Math.min(360000, call.getInt("maximum", 100)))
+            .putExtra("start", call.getInt("start", -1).intValue())
+            .putExtra("length", call.getInt("length", 10).intValue())
+            .putExtra("muted", call.getBoolean("muted", false).booleanValue());
+        startActivityForResult(call, intent, "momentResult");
+    }
+
+    @ActivityCallback
+    private void momentResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        JSObject out = new JSObject();
+        Intent data = result.getData();
+        if (result.getResultCode() != Activity.RESULT_OK || data == null) {
+            out.put("cancelled", true);
+        } else {
+            for (String key : new String[]{"start", "length", "duration"})
+                out.put(key, data.getIntExtra(key, -1));
+            out.put("muted", data.getBooleanExtra("muted", false));
+            out.put("standard", data.getBooleanExtra("standard", false));
+        }
+        call.resolve(out);
     }
 }
