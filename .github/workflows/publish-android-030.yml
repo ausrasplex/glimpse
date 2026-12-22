@@ -1,0 +1,20 @@
+name: Verify public Glimpse Android downloads
+on:
+  push:
+    branches: ["chatgpt/verify-public-0.3.0"]
+permissions:
+  contents: read
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download both assets without authentication and match signed build
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          for name in glimpse-0.3.0.apk glimpse-0.3.0.apk.sha256; do
+            curl -fsSL --retry 5 --retry-all-errors -o "$name" "https://github.com/ausrasplex/glimpse/releases/download/app-v0.3.0/$name"
+          done
+          sha256sum -c glimpse-0.3.0.apk.sha256
+          echo '56f1565acd7c55b4ba585e926acea9302c08ab1a2bcb3a9fefb03dac7c05627e  glimpse-0.3.0.apk' | sha256sum -c -
