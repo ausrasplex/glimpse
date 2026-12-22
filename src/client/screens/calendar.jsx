@@ -1,4 +1,5 @@
 import React from "react";
+import { ClipInfo, ClipInfoButton } from "./clipInfo.jsx";
 import { useApp } from "../store.jsx";
 import { Icon } from "../icons.jsx";
 import { Screen, Sheet, Thumb, ClipView, PlayBadge, Avatar, Confirm } from "../ui.jsx";
@@ -309,6 +310,7 @@ function MuteButton({ e, style }) {
 function Player({ entryId, onClose }) {
   const { db, me } = useApp();
   const [id, setId] = useState(entryId);
+  const [info, setInfo] = useState(false);
   const [playing, setPlaying] = useState(true);
   const [dir, setDir] = useState(0);
   const area = useRef(null);
@@ -328,6 +330,7 @@ function Player({ entryId, onClose }) {
   }, []);
   useEffect(() => {
     const key = (ev) => {
+      if (info || ev.defaultPrevented) return;
       if (ev.key === "Escape") close();
       else if (ev.key === "ArrowLeft") go(prev, -1);
       else if (ev.key === "ArrowRight") go(next, 1);
@@ -345,13 +348,16 @@ function Player({ entryId, onClose }) {
   return (
     <div role="dialog" aria-label={"Playing " + fullDay(e.date)} style={{ position: "absolute", inset: 0, zIndex: 50, background: "#000", display: "flex", flexDirection: "column", animation: "fade 0.15s ease-out" }}>
       <div className="hrow between" style={{ padding: "14px 16px 10px", flexShrink: 0 }}>
-        <button className="iconbtn" aria-label="Close" onClick={close} style={{ border: "1px solid var(--line)" }}><Icon name="chevD" size={18} stroke={2.2} /></button>
+        <div style={{ flex: 1 }}><button className="iconbtn" aria-label="Close" onClick={close} style={{ border: "1px solid var(--line)" }}><Icon name="chevD" size={18} stroke={2.2} /></button></div>
         <span className="small muted num">{of > 1 ? at + " of " + of : ""}</span>
-        {c.m.kind !== "photo" && (e.authorId === me.id || S.isOwner(db, e.projectId, me.id)) ? <MuteButton e={e} style={{ border: "1px solid var(--line)" }} /> : <span style={{ width: 36 }} />}
+        <div className="hrow gap8" style={{ flex: 1, justifyContent: "flex-end" }}>
+          {c.m.kind !== "photo" && (e.authorId === me.id || S.isOwner(db, e.projectId, me.id)) && <MuteButton e={e} style={{ border: "1px solid var(--line)" }} />}
+          {c.m.kind === "video" && <ClipInfoButton onClick={() => setInfo(true)} />}
+        </div>
       </div>
       <div ref={area} {...swipe} style={Object.assign({ position: "relative", flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }, swipe.style)}>
         <div key={e.id} className={dir > 0 ? "from-right" : dir < 0 ? "from-left" : ""} style={{ position: "relative", width: w, height: h }}>
-          <ClipView m={c.m} start={c.start} end={c.end} playing={playing} loop muted={!!e.muted} style={{ position: "absolute", inset: 0, borderRadius: 0 }}>
+          <ClipView m={c.m} start={c.start} end={c.end} playing={playing && !info} loop muted={!!e.muted} style={{ position: "absolute", inset: 0, borderRadius: 0 }}>
             {/* The day and the note together, in one box at the bottom. */}
             <span className="stack" style={{ position: "absolute", left: edge, bottom: edge, maxWidth: "82%", gap: Math.round(fs * 0.2), padding: Math.round(fs * 0.5) + "px " + Math.round(fs * 0.7) + "px", borderRadius: Math.round(fs * 0.55), background: "rgba(0,0,0,0.5)", color: "#FFFFFF", lineHeight: 1.3, pointerEvents: "none" }}>
               <span style={{ fontSize: Math.round(fs * 0.8), fontWeight: 700, letterSpacing: "0.02em", opacity: e.note ? 0.85 : 1 }}>{day}</span>
@@ -364,6 +370,7 @@ function Player({ entryId, onClose }) {
         </div>
       </div>
       <div style={{ height: 14, flexShrink: 0 }} />
+      {info && <ClipInfo key={c.m.id} entry={e} clip={c} onClose={() => setInfo(false)} />}
     </div>
   );
 }
@@ -404,7 +411,8 @@ export function EntryDetail({ params }) {
           <ClipView m={c.m} start={c.start} end={c.end} playing={false} style={{ position: "absolute", inset: 0, borderRadius: 0 }} />
           <div style={{ position: "absolute", inset: 0, background: "linear-gradient(to bottom, rgba(0,0,0,0.35), transparent 25%, transparent 70%, #121212)", pointerEvents: "none" }} />
           <button className="iconbtn" aria-label="Back" onClick={nav.back} style={{ position: "absolute", top: 20, left: 20, background: "rgba(0,0,0,0.45)" }}><Icon name="back" size={17} stroke={2.2} /></button>
-          {(mine || owner) && c.m.kind !== "photo" ? <MuteButton e={e} style={{ position: "absolute", top: 20, right: 20, background: "rgba(0,0,0,0.45)" }} /> : null}
+          {(mine || owner) && c.m.kind !== "photo" ? <MuteButton e={e} style={{ position: "absolute", top: 22, right: 68, background: "rgba(0,0,0,0.45)" }} /> : null}
+          {c.m.kind === "video" && <ClipInfoButton onClick={() => setSheet("info")} style={{ position: "absolute", top: 20, right: 20, background: "rgba(0,0,0,0.45)" }} />}
           <button aria-label="Play full screen" onClick={() => setFull(true)} style={{ position: "absolute", top: "46%", left: "50%", transform: "translate(-50%,-50%)", width: 64, height: 64, borderRadius: "50%", background: "rgba(0,0,0,0.4)", border: "none", display: "flex", alignItems: "center", justifyContent: "center", color: "#F2EFE9" }}><Icon name="play" size={24} /></button>
           <div className="stack gap6" style={{ position: "absolute", left: 20, right: 20, bottom: 18, pointerEvents: "none" }}>
             <span style={{ fontSize: 13, color: "var(--fg-2)" }}>{fullDay(e.date)} · {new Date(e.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
@@ -456,6 +464,7 @@ export function EntryDetail({ params }) {
           <div style={{ height: 20 }} />
         </div>
       </div>
+      {sheet === "info" && <ClipInfo key={c.m.id} entry={e} clip={c} onClose={() => setSheet(null)} />}
       {full ? <Player entryId={e.id} onClose={(id) => { setFull(false); if (id !== e.id) nav.replace("entry", { entryId: id }); }} /> : null}
       {sheet === "edit" ? <EntryEditSheet entry={e} open onClose={() => setSheet(null)} /> : null}
       <Sheet open={sheet === "projects"} onClose={() => setSheet(null)} title="Change projects">

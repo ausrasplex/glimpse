@@ -288,8 +288,12 @@ export async function processMedia(mediaId: string, mode?: Mode, queued?: number
     clock.mark("probeMs");
     if (!p.vcodec || p.duration <= 0) throw new Error("This file doesn't contain a video Glimpse can read.");
     Object.assign(event.details, { width: p.width, height: p.height, codec: p.vcodec || "unknown",
+      primaries: p.color.primaries || "unknown", space: p.color.space || "unknown",
       transfer: p.color.transfer || "unknown", duration: p.duration });
     if (p.pixelFormat) event.details.pixelFormat = p.pixelFormat;
+    if (p.frameRate) event.details.frameRate = p.frameRate;
+    if (p.audioCodec) event.details.audioCodec = p.audioCodec;
+    event.details.rotation = p.rotation;
     if (mode === "hdr" && !isHdr(p.color)) { outcome = "skipped"; return "skipped"; }
     const short = s.playback === "1080" ? 1080 : 720;
     const playback = thumbnails ? orig : join(dir, "playback.mp4");

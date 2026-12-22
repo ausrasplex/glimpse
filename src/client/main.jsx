@@ -48,7 +48,8 @@ function Router() {
   if (!db.server.setupDone && cur.name !== "setup") cur = { name: "setup", params: {} };
   else if (!me && !PUBLIC[cur.name]) cur = { name: "login", params: cur.name === "login" ? cur.params : {} };
   else if (me && (cur.name === "login" || cur.name === "setup")) cur = { name: "home", params: {} };
-  const C = ROUTES[cur.name] || Home.Home;
+  const C = db.offline && !["capture", "captureNote"].includes(cur.name)
+    ? Home.OfflineHome : ROUTES[cur.name] || Home.Home;
   return <Boundary key={cur.name}><C key={cur.name + JSON.stringify(cur.params) + nav.depth} params={cur.params || {}} /></Boundary>;
 }
 

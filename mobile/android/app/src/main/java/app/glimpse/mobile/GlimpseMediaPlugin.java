@@ -253,6 +253,8 @@ public class GlimpseMediaPlugin extends Plugin {
     @PluginMethod
     public void frames(PluginCall call) {
         final String uri = call.getString("uri");
+        final int option = call.getBoolean("exact", false) ? android.media.MediaMetadataRetriever.OPTION_CLOSEST
+            : android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC;
         final JSONArray times = call.getArray("times");
         final int width = Math.max(32, Math.min(720, call.getInt("width", 120)));
         if (uri == null || times == null) {
@@ -269,8 +271,8 @@ public class GlimpseMediaPlugin extends Plugin {
                     // Android 8.1+: decode straight to a small bitmap. A full-size frame from a 4K video is ~30 MB each,
                     // slow to make and it starves the trim preview of the phone's video decoder while the strip fills in.
                     Bitmap b = android.os.Build.VERSION.SDK_INT >= 27
-                        ? mr.getScaledFrameAtTime(us, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, width, width * 4)
-                        : mr.getFrameAtTime(us, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                        ? mr.getScaledFrameAtTime(us, option, width, width * 4)
+                        : mr.getFrameAtTime(us, option);
                     if (b == null) {
                         out.put(JSONObject.NULL);
                         continue;
@@ -439,6 +441,123 @@ public class GlimpseMediaPlugin extends Plugin {
             } catch (Exception e) {
                 call.reject("Couldn't open the video you just filmed: " + e.getMessage());
             }
+        });
+    }
+
+    @PluginMethod
+    public void previewSequence(PluginCall call) {
+        JSArray cuts = call.getArray("cuts");
+        String server = call.getString("server", "");
+        String key = call.getString("key", "");
+        Uri host = Uri.parse(server);
+        if (cuts == null || cuts.length() < 1 || cuts.length() > 365 || cuts.toString().length() > 120000
+                || key.isEmpty() || host.getHost() == null || host.getQuery() != null || host.getFragment() != null
+                || !("https".equals(host.getScheme()) || "http".equals(host.getScheme()))) {
+            call.reject("Invalid preview");
+            return;
+        }
+        work.execute(() -> ClipExport.prune(getContext()));
+        Intent intent = new Intent(getContext(), SequenceActivity.class)
+            .putExtra("server", server).putExtra("key", key).putExtra("cuts", cuts.toString());
+        startActivityForResult(call, intent, "sequenceResult");
+    }
+
+    @ActivityCallback
+    private void sequenceResult(PluginCall call, ActivityResult result) {
+        if (call != null) call.resolve();
+    }
+
+    @PluginMethod
+    public void editMoment(PluginCall call) {
+        Uri uri = Uri.parse(call.getString("uri", ""));
+        if (!"content".equals(uri.getScheme()) || !"media".equals(uri.getAuthority())) {
+            call.reject("Expected a local MediaStore video");
+            return;
+        }
+        work.execute(() -> ClipExport.prune(getContext()));
+        Intent intent = new Intent(getContext(), MomentActivity.class).setData(uri)
+            .putExtra("maximum", Math.min(360000, call.getInt("maximum", 100)))
+            .putExtra("start", call.getInt("start", -1).intValue())
+            .putExtra("length", call.getInt("length", 10).intValue())
+            .putExtra("muted", call.getBoolean("muted", false).booleanValue());
+        String filmed = call.getString("filmedLabel");
+        String entry = call.getString("entryLabel");
+        if (filmed != null && entry != null) intent.putExtra("filmedLabel", filmed).putExtra("entryLabel", entry);
+        startActivityForResult(call, intent, "momentResult");
+    }
+
+    @ActivityCallback
+    private void momentResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        JSObject out = new JSObject();
+        Intent data = result.getData();
+        if (result.getResultCode() != Activity.RESULT_OK || data == null) {
+            out.put("cancelled", true);
+        } else {
+            for (String key : new String[]{"start", "length", "duration"})
+                out.put(key, data.getIntExtra(key, -1));
+            out.put("muted", data.getBooleanExtra("muted", false));
+            out.put("dateChoice", data.getIntExtra("dateChoice", 0));
+            out.put("standard", data.getBooleanExtra("standard", false));
+            if (data.getBooleanExtra("clipOnly", false)) {
+                out.put("clipOnly", true);
+                out.put("clipUri", data.getStringExtra("clipUri"));
+                out.put("clipBytes", data.getLongExtra("clipBytes", 0L));
+            }
+        }
+        call.resolve(out);
+    }
+
+    @PluginMethod
+    public void chooseQueueFolder(PluginCall call) {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            .putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        startActivityForResult(call, picker, "queueFolderResult");
+    }
+
+    @ActivityCallback
+    private void queueFolderResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        Intent data = result.getData();
+        if (result.getResultCode() != Activity.RESULT_OK || data == null || data.getData() == null) {
+            call.resolve();
+            return;
+        }
+        work.execute(() -> {
+            try { call.resolve(new QueueStorage(getContext()).select(data.getData())); }
+            catch (Exception e) { call.reject("Choose a writable local folder on the phone, SD card or USB drive."); }
+        });
+    }
+
+    @PluginMethod
+    public void pinClip(PluginCall call) {
+        work.execute(() -> {
+            try {
+                call.resolve(new QueueStorage(getContext()).pin(Uri.parse(call.getString("uri", "")),
+                    call.getData().optLong("size", 0), call.getString("tree", "")));
+            } catch (Exception error) {
+                call.reject("Couldn’t keep a temporary copy. Check free space, video access and the selected drive, or wait for upload to finish.");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void releaseClip(PluginCall call) {
+        work.execute(() -> {
+            try { new QueueStorage(getContext()).release(call.getString("name", "")); call.resolve(); }
+            catch (Exception e) { call.reject("Reconnect the drive to clean up the temporary copy."); }
+        });
+    }
+
+    @PluginMethod
+    public void pruneQueue(PluginCall call) {
+        JSONArray keep = call.getArray("keep");
+        if (keep == null) { call.reject("Missing queue"); return; }
+        work.execute(() -> {
+            new QueueStorage(getContext()).prune(keep);
+            call.resolve();
         });
     }
 }

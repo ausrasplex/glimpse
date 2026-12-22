@@ -249,10 +249,9 @@ textarea.input { resize: none; line-height: 1.45; }
 }
 
 /* A stationary trim window over a native, momentum-scrolling filmstrip. */
-.film-editor { display: grid; gap: 10px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
-.film-times { font-size: 14px; font-weight: 650; }
+.film-editor { display: grid; margin-top: -10px; gap: 8px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .film-row { position: relative; margin-inline: -20px; height: 64px; background: var(--raised); overflow: hidden; }
-.film-arrow { display: grid; place-items: center; position: absolute; inset-block: 0; width: 44px; z-index: 1; background: rgba(23,22,21,.78); border: 0; padding: 0; touch-action: manipulation; }
+.film-arrow { font-size: 24px; display: grid; place-items: center; position: absolute; inset-block: 0; width: 44px; z-index: 1; background: rgba(23,22,21,.78); border: 0; padding: 0; touch-action: manipulation; }
 .film-arrow:first-child { left: 0; }
 .film-arrow:last-child { right: 0; }
 .film-arrow:disabled { color: var(--faint); opacity: 1; }
@@ -266,10 +265,11 @@ textarea.input { resize: none; line-height: 1.45; }
 .film-tile { position: absolute; inset-block: 0; }
 .film-selection { pointer-events: none; position: absolute; inset-block: 0; left: 50%; transform: translateX(-50%); border-radius: 5px; box-shadow: 0 0 0 500px rgba(0,0,0,.48), inset 0 0 0 4px var(--accent); overflow: hidden; }
 .film-selection span { position: absolute; left: 0; top: 4px; bottom: 4px; width: 2px; background: white; box-shadow: 0 0 4px #0009; }
-.film-overview { appearance: none; background: transparent; width: 100%; height: 24px; margin: -4px 0; cursor: pointer; accent-color: var(--accent); }
-.film-overview::-webkit-slider-runnable-track { background: var(--line-strong); height: 4px; border-radius: 8px; }
-.film-overview::-webkit-slider-thumb { appearance: none; background: var(--accent); width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; }
-.film-duration { background: var(--raised); border-radius: 12px; }
-.film-duration button { border: 0; background: transparent; width: 42px; height: 40px; font-size: 21px; touch-action: manipulation; }
-.film-duration label { font-size: 14px; font-weight: 650; padding-right: 6px; }
-.film-duration input { width: 7ch; background: transparent; border: 0; font: inherit; text-align: right; padding: 0 2px; }
+.film-duration { color: var(--accent); font-size: 13px; white-space: nowrap; }
+.film-duration input { width: 6.5ch; background: transparent; color: inherit; border: 0; font: inherit; text-align: right; padding: 8px 2px; }
+.trim-grip { position: absolute; inset-block: 0; width: 36px; transform: translateX(-50%); display: grid; place-items: center; touch-action: none; cursor: ew-resize; user-select: none; }
+.trim-grip.start { margin-left: -9px; }
+.trim-grip.end { margin-left: 9px; }
+.trim-grip::before { content: ""; width: 22px; height: 100%; border-radius: 6px; background: var(--accent); }
+.trim-grip::after { content: ""; position: absolute; height: 23px; width: 4px; border-radius: 4px; background: var(--accent-ink); opacity: .72; }
+.trim-grip:active::before, .trim-grip:focus-visible::before { outline: 2px solid white; outline-offset: -3px; }

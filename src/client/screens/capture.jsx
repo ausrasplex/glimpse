@@ -1,10 +1,12 @@
+import { nativeTrim } from "../nativeTrim";
 import { TrimStrip } from "./trimStrip.jsx";
 import React from "react";
 import { useApp, live } from "../store.jsx";
 import { resumableUpload, savePending, clearPending, latestPending, uploadState } from "../resumable.js";
 import { kindOfFile, ACCEPT, clipMaxOf } from "../../shared/media";
 import { filmedDay } from "../filmed.js";
-import { phone, localUrl, haptic } from "../platform.js";
+import { queueCapture } from "../outbox.js";
+import { app, phone, localUrl, haptic } from "../platform.js";
 import { PhoneGallery } from "./gallery.jsx";
 import { Icon } from "../icons.jsx";
 import { Screen, TopBar, Steps, ClipView, Thumb, DateSheet, Swatches, Opts, Choice, Redirect } from "../ui.jsx";
@@ -67,7 +69,9 @@ function startUpload(key, file, type, setDraft, resume) {
   const mine = (o) => setDraft((cur) => (cur && cur.liveId === key ? Object.assign({}, cur, o) : cur));
   const up = resumableUpload(file, type, {
     onStart: (st) => {
+      job.session = st;
       job.uploadId = st.uploadId;
+      if (job.queued) { job.onSession?.(st); return; }
       mine({ uploadId: st.uploadId });
       if (!resume) savePending({ uploadId: st.uploadId, mediaId: st.mediaId, file, type, draft: null });
     },
@@ -117,9 +121,9 @@ function FilmedBanner({ d, setDraft, style }) {
 // After a reload: offer to carry on with a glimpse whose upload or steps weren't finished. Once per page load.
 let offered = false;
 export function useResumeOffer() {
-  const { draft, setDraft, nav, toast } = useApp();
+  const { db, draft, setDraft, nav, toast } = useApp();
   useEffect(() => {
-    if (offered || draft) return;
+    if (db.offline || offered || draft) return;
     offered = true;
     latestPending().then((rec) => {
       if (!rec) return;
@@ -200,7 +204,8 @@ export const MOTIONS = [{ id: "in", label: "Zoom in" }, { id: "out", label: "Zoo
 export const photoDraft = (o) => Object.assign({ source: "photo", kind: "photo", duration: 10, start: 0, len: 2, motion: "in", orient: "portrait" }, o);
 
 // Take Glimpse opens the camera; Browse files opens the phone's gallery or file picker, limited to videos and photos.
-function SourcePicker({ onFile, onPhoto, date }) {
+function SourcePicker({ onFile, onPhoto, date, canUseNative }) {
+  const [nativeEditor, setNativeEditor] = useState(false);
   const { db, me, nav, toast } = useApp();
   useResumeOffer();
   const cam = useRef(null);
@@ -210,7 +215,11 @@ function SourcePicker({ onFile, onPhoto, date }) {
   const picked = (f) => {
     const k = kindOfFile(f.name, f.type);
     if (!k) { toast("That isn't a video or photo Glimpse can use.", null, "warn"); return; }
-    if (k.kind === "video") onFile(f, k.type); else onPhoto(f, k.type);
+    if (db.offline && (!f.uri || k.kind !== "video")) {
+      toast("Choose a phone video for offline capture.", null, "warn");
+      return;
+    }
+    if (k.kind === "video") onFile(f, k.type, nativeEditor); else onPhoto(f, k.type);
   };
   const take = (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) picked(f); };
   const film = () => {
@@ -218,9 +227,18 @@ function SourcePicker({ onFile, onPhoto, date }) {
     if (!phone) { if (cam.current) cam.current.click(); return; }
     phone.record().then((f) => { if (f) picked(f); }).catch((e) => toast(e.message || "Couldn't open the camera.", null, "warn"));
   };
-  if (gallery) return <PhoneGallery date={date} onPick={(f) => { haptic("tap"); setGallery(false); picked(f); }} onClose={() => setGallery(false)} onBrowse={() => { setGallery(false); if (ref.current) ref.current.click(); }} />;
+  if (gallery) return <PhoneGallery date={date} onPick={(f) => { haptic("tap"); setGallery(false); picked(f); }} onClose={() => setGallery(false)} videosOnly={db.offline} onBrowse={db.offline ? null : () => { setGallery(false); if (ref.current) ref.current.click(); }} />;
   return (
     <div className="stack gap14" style={{ padding: "26px 20px" }}>
+      {canUseNative && phone?.editMoment && (
+        <label className="row gap12" style={{ padding: "10px 4px" }}>
+          <input type="checkbox" checked={nativeEditor} onChange={e => setNativeEditor(e.target.checked)}
+            style={{ width: 20, height: 20, flexShrink: 0, accentColor: "var(--accent)" }} />
+          <span className="stack gap6"><strong>Use native video editor</strong>
+            <span className="small muted">Choose this for clip-only export from the camera or phone gallery. The standard editor uploads the original.</span>
+          </span>
+        </label>
+      )}
       <div className="stack gap12" style={{ alignItems: "center", textAlign: "center", padding: "34px 20px", borderRadius: 20, border: "1.5px dashed var(--line-strong)" }}>
         <span style={{ width: 60, height: 60, borderRadius: "50%", background: "var(--accent-soft)", display: "flex", alignItems: "center", justifyContent: "center" }}><Icon name="camera" size={28} color="var(--accent)" /></span>
         <span style={{ fontSize: 16, fontWeight: 700 }}>Film a moment</span>
@@ -231,8 +249,8 @@ function SourcePicker({ onFile, onPhoto, date }) {
       {phone ? (
         <div className="stack gap6">
           <button className="btn outline" onClick={() => setGallery(true)}><Icon name="image" size={16} />Choose from gallery</button>
-          <span className="small faint" style={{ textAlign: "center" }}>Your photos and videos by day{date ? ", starting at " + dayLabel(date) : ""}.</span>
-          <button className="btn outline" style={{ marginTop: 8 }} onClick={() => ref.current && ref.current.click()}><Icon name="folder" size={16} />Browse files instead</button>
+          <span className="small faint" style={{ textAlign: "center" }}>{db.offline ? "Phone videos" : "Your photos and videos"} by day{date ? ", starting at " + dayLabel(date) : ""}.</span>
+          {!db.offline && <button className="btn outline" style={{ marginTop: 8 }} onClick={() => ref.current && ref.current.click()}><Icon name="folder" size={16} />Browse files instead</button>}
         </div>
       ) : (
         <div className="stack gap6">
@@ -258,6 +276,7 @@ export function Trim({ params }) {
   // The preview has shown its first frame: the filmstrip starts after, so the two don't fight over the phone's decoder.
   const [shown, setShown] = useState(false);
   const head = useRef(null);
+  const [customLength, setCustomLength] = useState(null);
   const [scrubbing, setScrubbing] = useState(false);
   const d = draft || {};
   const media = d.mediaId ? S.media(db, d.mediaId) : null;
@@ -301,7 +320,7 @@ export function Trim({ params }) {
     if (reason === "blocked") { setPlaying(false); setBlocked(true); return; }
     if (useLocal) {
       setDraft(cur => cur?.liveId === d.liveId ? { ...cur, previewFailed: true } : cur);
-      if (!media?.src) refresh();
+      if (!media?.src && !db.offline) refresh();
     } else setFailedUrl(previewUrl);
   };
   const retryPreview = () => {
@@ -310,7 +329,7 @@ export function Trim({ params }) {
     setBlocked(false);
     setPlaying(true);
     if (!media?.src && local) setDraft(cur => ({ ...cur, previewFailed: false }));
-    refresh();
+    if (!db.offline) refresh();
   };
   useEffect(() => {
     setBlocked(false);
@@ -336,18 +355,58 @@ export function Trim({ params }) {
   // A different video, or leaving: stop filling the strip with the old one's frames.
   useEffect(() => () => { grabbing.current = null; setFrames([]); setShown(false); }, [d.liveId]);
 
-  const onFile = (f, type) => {
+  const choosing = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const onFile = async (f, type, nativeEditor = false) => {
+    if (choosing.current) return;
+    let choice, chosenDate;
+    if (nativeEditor && phone?.editMoment && f.uri && !replacing && !editing) {
+      choosing.current = true;
+      const maximum = Math.floor(clipMaxOf(db.server.clipLimit) * 10);
+      try {
+        const day = await filmedDay(f, "video");
+        const entry = d.date || todayKey();
+        const offer = day && day !== entry && day <= todayKey();
+        const dates = offer ? { filmedLabel: dayLabel(day), entryLabel: dayLabel(entry) } : {};
+        const result = await phone.editMoment(f.uri, maximum, -1, 10, false, dates);
+        choice = nativeTrim(result, maximum);
+        if (offer && [1, 2].includes(result?.dateChoice)) chosenDate = result.dateChoice === 1 ? day : entry;
+      } catch {
+        if (mounted.current) toast("Couldn’t open the video editor. Nothing was uploaded.", null, "warn");
+        return;
+      } finally { choosing.current = false; }
+      if (!mounted.current || choice?.action === "cancel") return;
+      if (choice.file) {
+        // Retain the recorded day and orientation, but only pass the exported file to the uploader.
+        f = { ...choice.file, taken: f.taken, width: f.width, height: f.height, kind: "video" };
+        type = f.type;
+      }
+    }
     abandon(draft);
     const url = localUrl(f);
     const key = uid("v");
     live.video[key] = url;
     const base = keep(draft || {});
-    const job = startUpload(key, f, type || f.type, setDraft);
-    job.promise.then(() => refresh(), () => {});
-    // Straight away: the upload has started, and the video opens for trimming as soon as its length is known.
+    if (chosenDate) Object.assign(base, { date: chosenDate, dateChecked: true });
+    const job = db.offline
+      ? (uploads[key] = { file: f, deferred: true })
+      : startUpload(key, f, type || f.type, setDraft);
+    job.promise?.then(() => refresh(), () => {});
+    // Standard editing can continue during the upload.
     setDraft(Object.assign({}, base, { source: "opening", liveId: key, kind: "video", fileName: f.name, size: f.size, uploadPct: job.pct, uploadId: job.uploadId, mediaId: job.mediaId, bg: !!f.uri }));
     const mine = (o) => setDraft((cur) => (cur && cur.liveId === key ? Object.assign({}, cur, o) : cur));
     filmedDay(f, "video").then((day) => { if (day) mine({ filmedHint: day }); });
+    if (choice?.selection) {
+      const selected = choice.selection;
+      mine({ source: "file", grad: GRADS[0], orient: orientOf(f.width, f.height), ...selected });
+      if (choice.action === "confirm") {
+        mine({ nativeTrim: true, projectIds: d.projectIds || [base.presetProjectId], date: base.date || todayKey() });
+        noteStill(key, f.uri, selected.start, setDraft);
+        nav.go("captureNote");
+      }
+      return;
+    }
     let settled = false;
     const ready = (dur, w, h) => {
       settled = true;
@@ -356,6 +415,11 @@ export function Trim({ params }) {
     // The browser can't decode it (often iPhone HEVC): trim once the server has made a playback copy.
     const viaServer = () => {
       settled = true;
+      if (db.offline) {
+        setDraft(cur => cur?.liveId === key ? base : cur);
+        toast("This video needs a connection for preview. Try a different video.", null, "warn");
+        return;
+      }
       delete live.video[key];
       setDraft((cur) => (cur && cur.liveId === key && cur.source !== "server" ? Object.assign({}, cur, { source: "server", duration: undefined }) : cur));
     };
@@ -429,7 +493,7 @@ export function Trim({ params }) {
       <Screen>
         <TopBar title={replacing ? "Replace video" : "Pick the moment"} sub={sub} icon="close" backLabel={cancelLabel} onBack={cancel} />
         {!replacing ? <Steps n={1} of={2} /> : null}
-        <div className="scroll"><SourcePicker onFile={onFile} onPhoto={onPhoto} date={d.date} /></div>
+        <div className="scroll"><SourcePicker canUseNative={!editing && !replacing} onFile={onFile} onPhoto={onPhoto} date={d.date} /></div>
       </Screen>
     );
   }
@@ -447,10 +511,17 @@ export function Trim({ params }) {
         liveId: useLocal ? d.liveId : null, src: unavailable ? null : media?.src, thumb: null };
   // The playhead stays between the trim handles: a frame or two past the end (or before a seek lands) doesn't show.
   const tick = (t) => { if (head.current && dur > 0) head.current.style.left = clamp((t - start) / len * 100, 0, 100) + "%"; };
-  // The banner about the filmed day needs room: a smaller preview keeps the trim strip and length buttons on screen.
   const banner = !editing && !replacing && filmedOffer(db, d);
   const box = ORIENT_BOX[d.orient || "portrait"];
-  const shrink = banner ? (d.orient === "landscape" ? 1 : d.orient === "square" ? 0.72 : 0.62) : 1;
+  const datePrompt = !!banner && !isPhoto;
+  const applyLength = () => {
+    const value = Number(customLength?.replace(",", "."));
+    if (customLength?.trim() && Number.isFinite(value)) {
+      const length = Math.min(dur, clipMaxOf(db.server.clipLimit), Math.max(0.5, +value.toFixed(1)));
+      setDraft(cur => ({ ...cur, len: length, start: Math.min(start, +(dur - length).toFixed(1)) }));
+    }
+    setCustomLength(null);
+  };
   const othersClip = editing && editing.authorId !== me.id;
   const upPct = d.uploadPct == null ? null : d.uploadPct;
 
@@ -497,10 +568,10 @@ export function Trim({ params }) {
       <TopBar title={editing ? (isPhoto ? "Photo glimpse" : "Adjust trim") : isPhoto ? "Photo glimpse" : "Pick the moment"} sub={editing ? S.project(db, editing.projectId).name + " · " + relDay(editing.date) : sub} icon={editing ? "back" : "close"} backLabel={editing ? "Back" : cancelLabel} onBack={cancel} />
       {!editing && !replacing ? <Steps n={1} of={2} /> : null}
       <div className="scroll">
-        <div style={{ display: "flex", justifyContent: "center", padding: "20px 0 0" }}>
-          <ClipView key={isPhoto ? "photo" : (previewUrl || "waiting") + attempt} m={m} start={start} end={end} playing={playing && !scrubbing && !unavailable && !fallbackPending} loop onPreviewFailure={isPhoto ? undefined : failPreview} onClock={tick} onShown={() => setShown(true)} muted={editing ? !!editing.muted : !!d.muted} style={{ width: Math.round(box.w * shrink), height: Math.round(box.h * shrink), maxWidth: "calc(100vw - 40px)", borderRadius: 18 }}>
+        <div style={{ display: "flex", justifyContent: "center", position: "relative", padding: "20px 0 0" }}>
+          <ClipView key={isPhoto ? "photo" : (previewUrl || "waiting") + attempt} m={m} start={start} end={end} playing={playing && !datePrompt && !scrubbing && !unavailable && !fallbackPending} loop onPreviewFailure={isPhoto ? undefined : failPreview} onClock={tick} onShown={() => setShown(true)} muted={editing ? !!editing.muted : !!d.muted} style={{ width: box.w, height: box.h, maxWidth: "calc(100vw - 40px)", borderRadius: 18 }}>
             <div style={{ position: "absolute", inset: 0, background: "linear-gradient(to top, rgba(0,0,0,0.55), transparent 45%)", pointerEvents: "none" }} />
-            {shrink === 1 ? <span className="hrow gap6" style={{ position: "absolute", top: 12, left: 12, padding: "3px 9px", borderRadius: 12, background: "rgba(0,0,0,0.5)", fontSize: 11, fontWeight: 600 }}><Icon name={isPhoto ? "image" : "repeat"} size={11} />{isPhoto ? "Photo · plays as a clip" : unavailable || fallbackPending ? "Still preview" : "Looping selection"}</span> : null}
+            <span className="hrow gap6" style={{ position: "absolute", top: 12, left: 12, padding: "3px 9px", borderRadius: 12, background: "rgba(0,0,0,0.5)", fontSize: 11, fontWeight: 600 }}><Icon name={isPhoto ? "image" : "repeat"} size={11} />{isPhoto ? "Photo · plays as a clip" : unavailable || fallbackPending ? "Still preview" : "Looping selection"}</span>
             {!editing && !replacing && !isPhoto ? <button className="iconbtn" aria-label={d.muted ? "Unmute this clip" : "Mute this clip"} aria-pressed={!!d.muted} onClick={() => { haptic("tap"); setDraft((cur) => Object.assign({}, cur, { muted: !cur.muted })); }} style={{ position: "absolute", top: 8, right: 8, width: 34, height: 34, background: "rgba(0,0,0,0.5)", border: "none", zIndex: 1 }}><Icon name={d.muted ? "mute" : "volume"} size={16} color={d.muted ? "var(--accent)" : "#F2EFE9"} /></button> : null}
             {unavailable || fallbackPending ? (
               <div role="status" className="stack gap8" style={{ position: "absolute", top: "50%", left: "50%", transform: "translate(-50%,-50%)", width: "90%", textAlign: "center", padding: 10, borderRadius: 12, background: "rgba(0,0,0,0.75)", fontSize: 13 }}>
@@ -509,8 +580,14 @@ export function Trim({ params }) {
               </div>
             ) : <button aria-label={playing ? "Pause" : "Play"} onClick={() => { setBlocked(false); setPlaying(!playing); }} style={{ position: "absolute", top: "50%", left: "50%", transform: "translate(-50%,-50%)", width: 52, height: 52, borderRadius: "50%", background: "rgba(0,0,0,0.4)", border: "none", display: "flex", alignItems: "center", justifyContent: "center", color: "#F2EFE9", opacity: playing ? 0.35 : 1 }}><Icon name={playing ? "pause" : "play"} size={20} /></button>}
             {blocked && <span style={{ position: "absolute", bottom: "20%", width: "100%", textAlign: "center" }}>Tap play to preview</span>}
-            <span className="hrow between num" style={{ position: "absolute", left: 12, right: 12, bottom: 12, fontSize: 12, fontWeight: 700 }}><span>{isPhoto ? "" : fmtSec(start)}{d.muted && !editing && !isPhoto ? " · muted" : ""}</span><span style={{ color: "var(--accent)" }}>{len.toFixed(1)}s</span></span>
+            <span className="hrow between num" style={{ position: "absolute", left: 12, right: 12, bottom: 12, fontSize: 12, fontWeight: 700 }}><span>{isPhoto ? "" : fmtSec(start)}{d.muted && !editing && !isPhoto ? " · muted" : ""}</span>{isPhoto ? <span>{len.toFixed(1)}s</span> :
+              <label className="film-duration"><input aria-label="Clip length in seconds" inputMode="decimal" value={customLength ?? len.toFixed(1)}
+                onFocus={e => e.target.select()} onChange={e => setCustomLength(e.target.value)}
+                onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }} onBlur={applyLength} />s</label>}</span>
           </ClipView>
+          {datePrompt && <div style={{ position: "absolute", inset: "20px 0 0", zIndex: 2, display: "grid", placeItems: "center", background: "rgba(0,0,0,.42)", padding: "0 16px" }}>
+            <FilmedBanner d={d} setDraft={setDraft} style={{ width: "100%", maxWidth: 420 }} />
+          </div>}
         </div>
         {!editing && (upPct !== null && upPct < 1 || d.uploadErr || d.immichId) ? (
           <div className="hrow wrap gap6" style={{ justifyContent: "center", marginTop: 12, padding: "0 20px" }}>
@@ -519,8 +596,8 @@ export function Trim({ params }) {
             {d.immichId ? <span className="tag" style={{ background: "var(--surface)", border: "1px solid var(--line)", color: "#BDB7AD" }}>From Immich{d.date ? " · " + relDay(d.date) : ""}</span> : null}
           </div>
         ) : null}
-        {!editing && filmedOf(db, d) ? <span className="small faint" style={{ display: "block", textAlign: "center", marginTop: 10 }}>Filmed {dayLabel(filmedOf(db, d))}</span> : null}
-        {!editing && !replacing ? <FilmedBanner d={d} setDraft={setDraft} style={{ margin: "14px 20px 0" }} /> : null}
+        {!editing && !datePrompt && filmedOf(db, d) ? <span className="small faint" style={{ display: "block", textAlign: "center", marginTop: 10 }}>Filmed {dayLabel(filmedOf(db, d))}</span> : null}
+        {isPhoto && !editing && !replacing ? <FilmedBanner d={d} setDraft={setDraft} style={{ margin: "14px 20px 0" }} /> : null}
         {isPhoto ? (
           <div className="pad stack gap20" style={{ paddingTop: 22 }}>
             {!editing && media && media.motionVideo != null ? (
@@ -559,7 +636,7 @@ export function Trim({ params }) {
         <div style={{ height: 18 }} />
       </div>
       <div style={{ padding: "12px 20px calc(22px + env(safe-area-inset-bottom, 0px))", flexShrink: 0 }}>
-        <button className="btn" disabled={busy} onClick={next}>{editing ? "Save" : replacing ? (isPhoto ? "Use this photo" : "Replace video") : "Next: note & mood"}</button>
+        <button className="btn" disabled={busy || datePrompt} onClick={next}>{editing ? "Save" : replacing ? (isPhoto ? "Use this photo" : "Replace video") : "Next: note & mood"}</button>
         {!editing ? <button className="btn danger-ghost" style={{ marginTop: 4, padding: 10, fontSize: 13 }} onClick={() => { abandon(d); setDraft(keep(d)); }}>{isPhoto ? "Choose something else" : "Choose a different video"}</button> : null}
       </div>
     </Screen>
@@ -615,6 +692,12 @@ export function resolveMood(db, ownerId, mood, custom, customColor) {
   return { mood: c, newColor: customColor || pool[hash % pool.length].color };
 }
 
+function noteStill(key, uri, start, setDraft) {
+  phone.frames(uri, [start], 180, true).then(([thumb]) => {
+    if (thumb) setDraft(cur => cur?.liveId === key && cur.nativeTrim && cur.start === start ? { ...cur, thumb } : cur);
+  }).catch(() => {});
+}
+
 export function NoteMood() {
   const { db, act, nav, draft, setDraft, me, toast } = useApp();
   const d = draft || {};
@@ -626,41 +709,64 @@ export function NoteMood() {
   const [dateOpen, setDateOpen] = useState(false);
   if (!d.source || !d.projectIds) return <Redirect to="capture" />;
   const date = d.date || todayKey();
+  const editAgain = async () => {
+    const uri = uploads[d.liveId]?.file?.uri;
+    const maximum = Math.floor(clipMaxOf(db.server.clipLimit) * 10);
+    let choice;
+    try {
+      choice = nativeTrim(await phone.editMoment(uri, maximum, Math.round(d.start * 10), Math.round(d.len * 10), d.muted), maximum);
+    } catch { choice = { action: "standard" }; }
+    if (choice.action === "cancel") return;
+    setDraft(cur => cur?.liveId === d.liveId ? { ...cur, ...choice.selection, note, mood, thumb: null, nativeTrim: choice.action === "confirm" } : cur);
+    if (choice.action === "standard") nav.back();
+    else noteStill(d.liveId, uri, choice.selection.start, setDraft);
+  };
   const names = d.projectIds.map((id) => S.project(db, id));
   const save = async () => {
     if (saving) return;
     const r = resolveMood(db, me.id, mood, custom, customColor);
     setSaving(true);
+    const args = { start: d.start, len: d.len, motion: d.motion || null, muted: d.kind !== "photo" && !!d.muted,
+      projectIds: d.projectIds, date: d.date || todayKey(), note, mood: r.mood, newMoodColor: r.newColor || null };
+    const job = uploads[d.liveId];
+    const queued = !!(app?.native && job?.file?.uri && d.kind === "video");
     let mid = d.mediaId;
     try {
-      if (!mid) {
-        const job = uploads[d.liveId];
+      if (queued) {
+        await queueCapture(app, me.id, d, job, args);
+        if (job.uploadId) clearPending(job.uploadId);
+        delete uploads[d.liveId];
+        delete live.video[d.liveId];
+      } else if (!mid) {
         if (!job) throw new Error("The upload was lost. Choose the video again.");
         mid = await job.promise;
       }
-      await act("saveCapture", { mediaId: mid, start: d.start, len: d.len, motion: d.motion || null, muted: d.kind !== "photo" && !!d.muted, projectIds: d.projectIds, date: d.date || todayKey(), note, mood: r.mood, newMoodColor: r.newColor || null });
+      if (!queued) await act("saveCapture", { ...args, mediaId: mid });
     } catch (e) { setSaving(false); if (!e.status) toast(e.message, null, "warn"); return; }
     if (d.uploadId) clearPending(d.uploadId);
     haptic("success");
-    toast("Saved to " + names[0].name + (names.length > 1 ? " + " + (names.length - 1) + " more" : "") + (d.date !== todayKey() ? " · " + relDay(d.date) : ""));
+    toast(queued ? "Queued · Track sync on Home" : "Saved to " + names[0].name + (names.length > 1 ? " + " + (names.length - 1) + " more" : "") + (d.date !== todayKey() ? " · " + relDay(d.date) : ""));
     const back = d.returnTo;
     setDraft(null);
     if (back) nav.backTo(back); else nav.reset("home");
   };
   return (
     <Screen>
-      <TopBar title="Note & mood" sub="New entry · Step 2 of 2 · both optional" backLabel="Back to trim" onBack={() => { setDraft(Object.assign({}, d, { note, mood })); nav.back(); }} />
+      <TopBar title="Note & mood" sub="New entry · Step 2 of 2 · both optional" backLabel="Back to trim" onBack={() => { setDraft(Object.assign({}, d, { note, mood, nativeTrim: false })); nav.back(); }} />
       <Steps n={2} of={2} />
       <div className="scroll pad stack gap20" style={{ paddingTop: 20 }}>
         <FilmedBanner d={d} setDraft={setDraft} />
         <div className="hrow gap14" style={{ alignItems: "stretch" }}>
-          <ClipView muted m={{ grad: d.grad, thumb: d.thumb, liveId: d.source === "file" && !d.previewFailed ? d.liveId : null, src: d.mediaId && S.media(db, d.mediaId) ? S.media(db, d.mediaId).src : null, kind: d.kind, motion: d.motion }} start={d.start} end={d.start + d.len} playing loop style={{ width: 110, height: 150, borderRadius: 14 }} />
+          {d.nativeTrim ? <Thumb m={d} style={{ width: 110, height: 150, borderRadius: 14 }} /> :
+          <ClipView muted m={{ grad: d.grad, thumb: d.thumb, liveId: d.source === "file" && !d.previewFailed ? d.liveId : null, src: d.mediaId && S.media(db, d.mediaId) ? S.media(db, d.mediaId).src : null, kind: d.kind, motion: d.motion }} start={d.start} end={d.start + d.len} playing loop style={{ width: 110, height: 150, borderRadius: 14 }} />}
           <div className="stack gap8" style={{ flex: 1, minWidth: 0 }}>
             <div className="hrow between gap8">
               <span className="stack gap2" style={{ minWidth: 0 }}><span className="small muted">Entry date</span><span style={{ fontSize: 14, fontWeight: 700 }}>{date === todayKey() ? "Today · " + dayLabel(date) : relDay(date)}</span></span>
               <button className="chipbtn" onClick={() => setDateOpen(true)}>Change</button>
             </div>
             <span className="small faint num">{d.len.toFixed(1)}s{d.muted && d.kind !== "photo" ? " · muted" : ""}</span>
+            {d.clipOnly ? <span className="small muted">Clip only · {(d.size / 1048576).toFixed(1)} MB</span> : null}
+            {d.nativeTrim && !d.clipOnly && phone?.editMoment && uploads[d.liveId]?.file?.uri ? <button className="chipbtn" disabled={saving} onClick={editAgain}>Adjust moment</button> : null}
             <span className="sec" style={{ fontSize: 10.5 }}>Adding to</span>
             <div className="hrow wrap gap6">
               {names.map((p) => { const x = S.myProjects(db, me.id).find((y) => y.p.id === p.id); const col = x ? x.cat.color : "#5BA3A0"; return <span key={p.id} className="tag" style={{ background: hexA(col, 0.15), color: col, fontSize: 11.5, padding: "4px 9px" }}><span className="dot" style={{ width: 6, height: 6, background: col }} />{p.name}</span>; })}
@@ -675,8 +781,10 @@ export function NoteMood() {
         <div style={{ height: 8 }} />
       </div>
       <div className="stack gap8" style={{ padding: "12px 20px calc(22px + env(safe-area-inset-bottom, 0px))", flexShrink: 0 }}>
-        <button className="btn" disabled={saving} onClick={save}><Icon name="check" size={16} stroke={2.8} />{saving ? (d.mediaId || d.uploadPct == null ? "Saving…" : "Finishing upload · " + Math.round((d.uploadPct || 0) * 100) + "%") : "Save entry"}</button>
-        <span className="small faint" style={{ textAlign: "center" }}>Uploads in the background. You can leave this screen.</span>
+        <button className="btn" disabled={saving} onClick={save}><Icon name="check" size={16} stroke={2.8} />{saving ? (app?.native && uploads[d.liveId]?.file?.uri && !d.mediaId ? "Keeping a temporary copy…" : d.mediaId || d.uploadPct == null ? "Saving…" : "Finishing upload · " + Math.round((d.uploadPct || 0) * 100) + "%") : "Save entry"}</button>
+        <span className="small faint" style={{ textAlign: "center" }}>{app?.native && uploads[d.liveId]?.file?.uri && d.kind === "video"
+          ? "Pending videos use temporary storage until uploaded."
+          : "Uploads in the background. You can leave this screen."}</span>
       </div>
       <DateSheet open={dateOpen} onClose={() => setDateOpen(false)} value={date} onPick={(k) => setDraft(Object.assign({}, d, { date: k, note, mood }))} note="Filming something you missed? File it on the day it happened." />
     </Screen>

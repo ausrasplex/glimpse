@@ -5,6 +5,7 @@ import { Capacitor, CapacitorHttp } from "@capacitor/core";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import ClientApp from "../../src/client/main.jsx";
+import { unavailable } from "../../src/client/offline.js";
 import { api } from "../../src/client/store.jsx";
 import "../../src/client/styles.css";
 
@@ -38,6 +39,7 @@ async function probe(url) {
   } catch (e) {
     if (!r) { const err = new Error("Couldn't reach " + url + ". Check the address, and that your phone can reach that network."); err.offline = true; throw err; }
   }
+  if (r.status >= 500) throw Object.assign(new Error("The server is temporarily unavailable."), { status: r.status });
   if (!(r.status >= 200 && r.status < 300) || !b || !b.server || !b.server.name) throw new Error("That address answered, but it isn't a Glimpse server.");
   if (!(b.server.appApi >= MIN_SERVER_API)) { const err = new Error("old"); err.old = b.server.version || "an older version"; throw err; }
   return b;
@@ -132,6 +134,8 @@ function SwitchForInvite({ inv }) {
   );
 }
 
+g.checkCompatibility = () => probe(g.server);
+
 export async function start() {
   await launchLink();
   await g.load();
@@ -146,16 +150,32 @@ export async function start() {
     window.history.replaceState({ g: 1 }, "", "/invite/" + encodeURIComponent(inv.token));
   }
   if (!g.server) { show(<Connect />); return; }
+  const offline = async () => {
+    if (inv || !g.token) return false;
+    const initial = await g.offlineCapture();
+    if (!initial) return false;
+    window.history.replaceState({ g: 1 }, "", "/");
+    root.render(<ClientApp initial={initial} />);
+    return true;
+  };
+  if (navigator.onLine === false && await offline()) return;
   let pub;
   try { pub = await probe(g.server); }
   catch (x) {
+    if (unavailable(x) && await offline()) return;
     if (x.old) show(<Problem title="Please update your Glimpse server" body={"Your server (" + g.server + ") runs Glimpse " + x.old + ". This app needs a newer one. Ask whoever runs it to update, then try again."} />);
     else show(<Problem title="Can't reach your server" body={x.message} />);
     return;
   }
   // Signed in: the person's data. Signed out (or the token was revoked): the sign-in screen.
   let initial = null;
-  if (g.token) { try { initial = await api("/api/bootstrap"); } catch (e) { if (e.status === 401) g.setToken(null); } }
+  if (g.token) {
+    try { initial = await api("/api/bootstrap", { signal: AbortSignal.timeout(15000) }); }
+    catch (e) {
+      if (e.status === 401 || e.status === 403) g.setToken(null);
+      else if (unavailable(e) && await offline()) return;
+    }
+  }
   root.render(<ClientApp initial={initial || pub} />);
 }
 

@@ -35,6 +35,7 @@ export const ffmpeg = (args: string[], timeoutMs = 30 * 60e3) => run("ffmpeg", [
 
 export type Probe = {
   duration: number; width: number; height: number; rotation: number; vcodec: string | null; pixelFormat?: string; hasAudio: boolean;
+  frameRate?: number; audioCodec?: string;
   creation: string | null; isImage: boolean;
   /** The video's colour tags (ffprobe names), e.g. transfer "arib-std-b67" (HLG) or "smpte2084" (PQ) for HDR. */
   color: { transfer: string | null; primaries: string | null; space: string | null };
@@ -46,6 +47,8 @@ export async function probe(file: string): Promise<Probe> {
   const streams = j.streams || [];
   const v = streams.find((s) => s.codec_type === "video" && !(s.disposition as Record<string, number> | undefined)?.attached_pic) || streams.find((s) => s.codec_type === "video");
   const a = streams.find((s) => s.codec_type === "audio");
+  const [frames, seconds = 1] = String(v?.avg_frame_rate || "").split("/").map(Number);
+  const rate = frames / seconds;
   let rotation = 0;
   if (v) {
     const tags = (v.tags || {}) as Record<string, string>;
@@ -63,6 +66,8 @@ export async function probe(file: string): Promise<Probe> {
   if (rotation === 90 || rotation === 270) [w, h] = [h, w];
   return {
     duration: isFinite(dur) ? dur : 0, width: w, height: h, rotation, vcodec: v ? String(v.codec_name) : null, pixelFormat: v?.pix_fmt ? String(v.pix_fmt) : undefined, hasAudio: !!a,
+    frameRate: Number.isFinite(rate) && rate > 0 ? +rate.toFixed(3) : undefined,
+    audioCodec: a ? String(a.codec_name || "unknown") : "None",
     creation: ftags["com.apple.quicktime.creationdate"] || ftags.creation_time || vtags.creation_time || null, isImage,
     color: { transfer: v?.color_transfer ? String(v.color_transfer) : null, primaries: v?.color_primaries ? String(v.color_primaries) : null, space: v?.color_space ? String(v.color_space) : null }
   };

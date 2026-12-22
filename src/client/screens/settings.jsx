@@ -272,7 +272,7 @@ function MediaMaintenance({ task, online }) {
       <span className="small muted">Applies to everyone on this server. New uploads take priority. Originals, trims and saved mashes stay unchanged.</span>
       {task && (
         <div className="stack gap6" role="status">
-          <strong style={{ fontSize: 14 }}>{maintenanceTasks.find(t => t.mode === task.mode)?.title} · {task.state}</strong>
+          <strong style={{ fontSize: 14 }}>{task.single ? "One upload · " : ""}{maintenanceTasks.find(t => t.mode === task.mode)?.title} · {task.state}</strong>
           <progress aria-label="Media checked" value={done} max={task.total || 1} style={{ width: "100%", accentColor: "var(--accent)" }} />
           <span className="small">{done} of {task.total} checked · {task.updated} updated · {task.skipped} skipped · {task.failed} failed</span>
           {task.failed > 0 && <span className="small muted">Check the worker log for details. Run the same task again after fixing the problem.</span>}

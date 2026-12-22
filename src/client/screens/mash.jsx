@@ -1,3 +1,4 @@
+import { NativeSequence } from "./nativeSequence.jsx";
 import React from "react";
 import { useApp, live } from "../store.jsx";
 import { Icon } from "../icons.jsx";
@@ -321,6 +322,7 @@ export function MashStep2() {
       <TopBar title="Review clips" sub={"Step 2 of 3 · " + (x ? x.p.name : "") + " · " + rangeText(r)} backLabel="Back to step 1" />
       <Steps n={2} of={3} />
       <div className="scroll pad stack gap24" style={{ paddingTop: 22 }}>
+        <NativeSequence entries={picked} />
         {multi.length ? (
           <div className="stack gap10">
             <div className="hrow between" style={{ alignItems: "baseline" }}><span className="sec">Days with more than one clip</span><span className="small muted">{multiPicked} of {multiClips} picked</span></div>

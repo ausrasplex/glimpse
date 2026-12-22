@@ -304,6 +304,8 @@ public class GlimpseUploadsPlugin extends Plugin {
                         progress.sent(sent);
                     }
                 }
+            } catch (java.io.FileNotFoundException e) {
+                throw new Refused(410, "Temporary video unavailable. Reconnect its drive and retry.");
             } catch (SecurityException e) {
                 throw new Refused(403, "Glimpse can no longer open that file. Choose it again.");
             }

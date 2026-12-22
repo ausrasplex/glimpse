@@ -1,5 +1,6 @@
 // One server-wide batch. BullMQ keeps the snapshot and checkpoint across worker restarts.
-import { and, eq } from "drizzle-orm";
+import { canSeeMedia } from "./files";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { db, schema } from "./db";
 import { id } from "./ids";
 import { Q, queue, redis } from "./queue";
@@ -22,13 +23,13 @@ const batch = "media-maintenance";
 const starting = "glimpse:maintenance:start";
 export const stopKey = (run: string) => "glimpse:maintenance:stop:" + run;
 export type Mode = "hdr" | "videos" | "thumbnails" | "retry";
-export type Batch = { run: string; mode: Mode; total: number };
+export type Batch = { run: string; mode: Mode; total: number; single?: boolean };
 export type Counts = { updated: number; skipped: number; failed: number };
 export function counts(progress: unknown): Counts {
   return progress && typeof progress === "object" ? progress as Counts : { updated: 0, skipped: 0, failed: 0 };
 }
 
-export async function startMaintenance(mode: unknown) {
+export async function startMaintenance(mode: unknown, target?: { mediaId: string }) {
   if (mode !== "hdr" && mode !== "videos" && mode !== "thumbnails" && mode !== "retry") return fail(400, "Unknown maintenance task.");
   const run = id();
   const client = redis();
@@ -39,9 +40,12 @@ export async function startMaintenance(mode: unknown) {
     const previous = await q.getJob(batch);
     if (previous && !previous.finishedOn) return fail(409, "A maintenance task is already running.");
     const m = schema.media;
-    const rows = await db.select({ id: m.id }).from(m).where(mode === "retry"
-      ? eq(m.status, "FAILED")
-      : and(eq(m.status, "READY"), eq(m.kind, "video")));
+    const ready = and(eq(m.status, "READY"), eq(m.kind, "video"));
+    const match = target
+      ? and(ready, eq(m.id, target.mediaId), isNotNull(mode === "thumbnails" ? m.playbackKey : m.originalKey))
+      : mode === "retry" ? eq(m.status, "FAILED") : ready;
+    const rows = await db.select({ id: m.id }).from(m).where(match);
+    if (target && rows.length !== 1) return fail(409, "Video or source unavailable. Refresh and try again.");
     if (await client.get(starting) !== run) return fail(409, "Start timed out. Please try again.");
     if (rows.length) {
       const pages: Record<string, string> = {};
@@ -55,8 +59,9 @@ export async function startMaintenance(mode: unknown) {
       await previous.remove();
       await client.del(snapshot(previous.data.run), stopKey(previous.data.run));
     }
-    const data: Batch = { run, mode, total: rows.length };
+    const data: Batch = { run, mode, total: rows.length, single: !!target };
     await q.add("maintenance", data, { jobId: batch, priority: 20 });
+    return run;
   } finally {
     await client.eval("if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('del',KEYS[1]) end", 1, starting, run);
   }
@@ -69,7 +74,7 @@ export async function maintenanceStatus() {
   const active = !job.finishedOn;
   const stopping = active && !!await redis().exists(stopKey(run));
   // Only aggregate numbers leave the server, even for an admin on a shared instance.
-  return { run, mode, total, ...counts(job.progress), active, stopping,
+  return { run, mode, total, single: !!job.data.single, ...counts(job.progress), active, stopping,
     state: active ? (stopping ? "Stopping" : "In progress") : job.failedReason ? "Interrupted" : job.returnvalue === "cancelled" ? "Cancelled" : "Finished" };
 }
 
@@ -87,4 +92,13 @@ export const adminStartMaintenance: Action = async ({ user }, args) => {
 export const adminCancelMaintenance: Action = async ({ user }, args) => {
   if (user.role !== "ADMIN") return fail(403, "Only admins can do that.");
   await cancelMaintenance(args.run);
+};
+
+// A separate action prevents a missing ID (or an older server) from starting a library-wide job.
+export const adminReprocessClip: Action = async ({ user }, { mediaId, mode }) => {
+  if (user.role !== "ADMIN") return fail(403, "Only admins can reprocess clips.");
+  if (typeof mediaId !== "string" || !mediaId.trim() || typeof mode !== "string" || !["videos", "hdr", "thumbnails"].includes(mode))
+    return fail(400, "Choose a video and a reprocessing option.");
+  if (!await canSeeMedia(user.id, mediaId, null)) return fail(404, "Video unavailable.");
+  return { run: await startMaintenance(mode, { mediaId }) };
 };

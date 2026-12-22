@@ -2,7 +2,7 @@ import { entryPosterFile } from "@/server/posters";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/server/db";
 import { fileSession } from "@/server/session";
-import { streamObject, canSeeMedia, canSeeMash } from "@/server/files";
+import { streamObject, sharedOriginal, canSeeMedia, canSeeMash } from "@/server/files";
 import { sha256 } from "@/server/ids";
 export const dynamic = "force-dynamic";
 
@@ -16,6 +16,16 @@ export async function GET(req: Request, ctx: { params: Promise<{ path: string[] 
   const uid = s?.user.id ?? null;
   const [kind, idv, variant] = path;
 
+  if (kind === "entry" && variant === "source") {
+    if (!uid || path.length !== 4) return nf();
+    const key = await sharedOriginal(uid, idv, path[3]);
+    if (!key) return nf();
+    const response = await streamObject(req, key, "application/octet-stream");
+    response.headers.set("Cache-Control", "private, no-store");
+    response.headers.set("Content-Type", "application/octet-stream");
+    response.headers.set("X-Content-Type-Options", "nosniff");
+    return response;
+  }
   if (kind === "entry" && variant === "poster") {
     const key = await entryPosterFile(idv, uid, invite);
     return key ? streamObject(req, key, "image/jpeg") : nf();
