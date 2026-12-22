@@ -204,7 +204,8 @@ export const MOTIONS = [{ id: "in", label: "Zoom in" }, { id: "out", label: "Zoo
 export const photoDraft = (o) => Object.assign({ source: "photo", kind: "photo", duration: 10, start: 0, len: 2, motion: "in", orient: "portrait" }, o);
 
 // Take Glimpse opens the camera; Browse files opens the phone's gallery or file picker, limited to videos and photos.
-function SourcePicker({ onFile, onPhoto, date }) {
+function SourcePicker({ onFile, onPhoto, date, canUseNative }) {
+  const [nativeEditor, setNativeEditor] = useState(false);
   const { db, me, nav, toast } = useApp();
   useResumeOffer();
   const cam = useRef(null);
@@ -218,7 +219,7 @@ function SourcePicker({ onFile, onPhoto, date }) {
       toast("Choose a phone video for offline capture.", null, "warn");
       return;
     }
-    if (k.kind === "video") onFile(f, k.type); else onPhoto(f, k.type);
+    if (k.kind === "video") onFile(f, k.type, nativeEditor); else onPhoto(f, k.type);
   };
   const take = (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) picked(f); };
   const film = () => {
@@ -229,6 +230,15 @@ function SourcePicker({ onFile, onPhoto, date }) {
   if (gallery) return <PhoneGallery date={date} onPick={(f) => { haptic("tap"); setGallery(false); picked(f); }} onClose={() => setGallery(false)} videosOnly={db.offline} onBrowse={db.offline ? null : () => { setGallery(false); if (ref.current) ref.current.click(); }} />;
   return (
     <div className="stack gap14" style={{ padding: "26px 20px" }}>
+      {canUseNative && phone?.editMoment && (
+        <label className="row gap12" style={{ padding: "10px 4px" }}>
+          <input type="checkbox" checked={nativeEditor} onChange={e => setNativeEditor(e.target.checked)}
+            style={{ width: 20, height: 20, flexShrink: 0, accentColor: "var(--accent)" }} />
+          <span className="stack gap6"><strong>Use native video editor</strong>
+            <span className="small muted">Choose this for clip-only export from the camera or phone gallery. The standard editor uploads the original.</span>
+          </span>
+        </label>
+      )}
       <div className="stack gap12" style={{ alignItems: "center", textAlign: "center", padding: "34px 20px", borderRadius: 20, border: "1.5px dashed var(--line-strong)" }}>
         <span style={{ width: 60, height: 60, borderRadius: "50%", background: "var(--accent-soft)", display: "flex", alignItems: "center", justifyContent: "center" }}><Icon name="camera" size={28} color="var(--accent)" /></span>
         <span style={{ fontSize: 16, fontWeight: 700 }}>Film a moment</span>
@@ -348,10 +358,10 @@ export function Trim({ params }) {
   const choosing = useRef(false);
   const mounted = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const onFile = async (f, type) => {
+  const onFile = async (f, type, nativeEditor = false) => {
     if (choosing.current) return;
     let choice, chosenDate;
-    if (phone?.editMoment && f.uri && !replacing && !editing) {
+    if (nativeEditor && phone?.editMoment && f.uri && !replacing && !editing) {
       choosing.current = true;
       const maximum = Math.floor(clipMaxOf(db.server.clipLimit) * 10);
       try {
@@ -383,7 +393,7 @@ export function Trim({ params }) {
       ? (uploads[key] = { file: f, deferred: true })
       : startUpload(key, f, type || f.type, setDraft);
     job.promise?.then(() => refresh(), () => {});
-    // The native editor has returned. Standard editing can continue during the upload.
+    // Standard editing can continue during the upload.
     setDraft(Object.assign({}, base, { source: "opening", liveId: key, kind: "video", fileName: f.name, size: f.size, uploadPct: job.pct, uploadId: job.uploadId, mediaId: job.mediaId, bg: !!f.uri }));
     const mine = (o) => setDraft((cur) => (cur && cur.liveId === key ? Object.assign({}, cur, o) : cur));
     filmedDay(f, "video").then((day) => { if (day) mine({ filmedHint: day }); });
@@ -483,7 +493,7 @@ export function Trim({ params }) {
       <Screen>
         <TopBar title={replacing ? "Replace video" : "Pick the moment"} sub={sub} icon="close" backLabel={cancelLabel} onBack={cancel} />
         {!replacing ? <Steps n={1} of={2} /> : null}
-        <div className="scroll"><SourcePicker onFile={onFile} onPhoto={onPhoto} date={d.date} /></div>
+        <div className="scroll"><SourcePicker canUseNative={!editing && !replacing} onFile={onFile} onPhoto={onPhoto} date={d.date} /></div>
       </Screen>
     );
   }

@@ -27,6 +27,26 @@ final class MomentStrip extends View {
     private MediaMetadataRetriever reader;
     private boolean loading, closed, failed, dragging, flinging;
     private float offset;
+    private int edge;
+    private float gripX, gripValue, gripScale, anchor;
+    private final Runnable extend = new Runnable() {
+        @Override public void run() {
+            if (closed || edge == 0) return;
+            float outside = 24 - (edge < 0 ? gripX : getWidth() - gripX) / density;
+            if (outside < 0) return;
+            gripValue += edge * Math.min(10, (8 + outside) / 8);
+            changeEdge();
+            postDelayed(this, 80);
+        }
+    };
+
+    private void changeEdge() {
+        int previous = range.length;
+        range.trim(edge < 0, Math.round(gripValue));
+        int value = edge < 0 ? range.start : range.end();
+        if (Math.round(gripValue) != value) gripValue = value;
+        if (previous != range.length) listener.scrub(range.start, true);
+    }
     private long position;
 
     MomentStrip(Context context, Uri source, TrimRange selection, Listener callback) {
@@ -63,17 +83,51 @@ final class MomentStrip extends View {
     }
 
     private float scale() {
-        return Math.min(getWidth() * .56f, Math.max(44 * density, 5.2f * density * range.length)) / range.length;
+        if (edge != 0) {
+            float room = Math.max(64 * density, getWidth() - anchor - 20 * density);
+            return Math.min(room, Math.max(64 * density, gripScale * range.length)) / range.length;
+        }
+        return Math.min(getWidth() * .56f, Math.max(64 * density, 5.2f * density * range.length)) / range.length;
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
-        gesture.onTouchEvent(event);
         int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN && getWidth() > 0) {
+            float x = event.getX();
+            float pad = (getWidth() - range.length * scale()) / 2;
+            if (Math.abs(x - (pad - 9 * density)) <= 18 * density ||
+                Math.abs(x - (getWidth() - pad + 9 * density)) <= 18 * density) {
+                stop();
+                getParent().requestDisallowInterceptTouchEvent(true);
+                gripScale = scale();
+                anchor = pad;
+                gripX = x;
+                edge = x < getWidth() / 2f ? -1 : 1;
+                gripValue = edge < 0 ? range.start : range.end();
+                dragging = true;
+                listener.scrub(range.start, true);
+                return true;
+            }
+        }
+        if (edge != 0) {
+            if (action == MotionEvent.ACTION_MOVE) {
+                gripValue += (event.getX() - gripX) / gripScale;
+                gripX = event.getX();
+                changeEdge();
+                removeCallbacks(extend);
+                postDelayed(extend, 100);
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL ||
+                       action == MotionEvent.ACTION_POINTER_UP) stop();
+            return true;
+        }
+        gesture.onTouchEvent(event);
         if (action == MotionEvent.ACTION_CANCEL || (action == MotionEvent.ACTION_UP && scroll.isFinished())) stop();
         return true;
     }
 
     void stop() {
+        removeCallbacks(extend);
+        edge = 0;
         scroll.forceFinished(true);
         flinging = false;
         if (dragging) {
@@ -95,7 +149,9 @@ final class MomentStrip extends View {
     @Override protected void onDraw(Canvas c) {
         float px = scale(), w = getWidth(), h = getHeight();
         if (px <= 0) return;
-        float left = (w - range.length * px) / 2, right = w - left;
+        float spanWidth = range.length * px;
+        float left = edge == 0 ? (w - spanWidth) / 2 : edge < 0 ? w - anchor - spanWidth : anchor;
+        float right = left + spanWidth;
         int step = Math.max(1, Math.round(44 * density / px));
         int first = Math.max(0, (int) Math.floor((range.start - left / px) / step) * step);
         float distance = Float.MAX_VALUE;
@@ -135,6 +191,13 @@ final class MomentStrip extends View {
         paint.setStrokeWidth(4 * density);
         c.drawRect(left, 2*density, right, h-2*density, paint);
         paint.setStyle(Paint.Style.FILL);
+        for (float center : new float[]{left - 9 * density, right + 9 * density}) {
+            paint.setColor(0xffe8a33d);
+            c.drawRoundRect(center - 11*density, 0, center + 11*density, h, 6*density, 6*density, paint);
+            paint.setColor(0xff483319);
+            c.drawRoundRect(center - 2*density, h/2 - 11*density, center + 2*density, h/2 + 11*density,
+                2*density, 2*density, paint);
+        }
     }
 
     private void decode(int key) {
@@ -173,6 +236,7 @@ final class MomentStrip extends View {
 
     void close() {
         closed = true;
+        removeCallbacks(extend);
         scroll.forceFinished(true);
         flinging = false;
         dragging = false;

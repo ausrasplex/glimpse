@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Opts } from "../ui.jsx";
 import { fmtSec } from "../util.js";
 import { haptic, phone } from "../platform.js";
-import { timeline, visibleTiles } from "../timeline";
+import { timeline, visibleTiles, trimEdge } from "../timeline";
 
 // Fill in the visible part of long phone videos after scrolling settles.
 // Keep the existing overview frames while waiting, and never seek the player.
@@ -45,7 +45,18 @@ export function TrimStrip({ frames, grad, dur, start, len, maxLen, onChange, hea
   const drag = useRef(null);
   const settle = useRef(null);
   const [width, setWidth] = useState(240);
+  const edgeDrag = useRef(null);
+  const [sizing, setSizing] = useState(null);
   const track = timeline(width, dur, len);
+  // Keep the opposite edge visually anchored until release. Zoom out when
+  // necessary to accommodate an extended selection without losing the handle.
+  if (sizing) {
+    const room = Math.max(64, width - 64 - sizing.pad);
+    track.windowWidth = Math.min(room, Math.max(64, sizing.scale * len));
+    track.pad = sizing.edge === "end" ? sizing.pad : width - sizing.pad - track.windowWidth;
+    track.scale = track.windowWidth / len;
+    track.limit = Math.round(track.last * track.scale);
+  }
   const tiles = visibleTiles(width, track.scale, start, dur);
   const detail = useDetails(url, tiles, dur, shown);
   const max = Math.min(maxLen, dur);
@@ -61,11 +72,12 @@ export function TrimStrip({ frames, grad, dur, start, len, maxLen, onChange, hea
   // Do not write rounded positions back into a moving native scroll view.
   useLayoutEffect(() => {
     const node = rail.current;
-    if (lastScroll.current !== start) node.scrollLeft = track.position(start);
+    if (sizing) node.scrollLeft = Math.round(start * track.scale);
+    else if (lastScroll.current !== start) node.scrollLeft = track.position(start);
     lastScroll.current = null;
     if (headRef.current) headRef.current.style.left = "0%";
-  }, [start, len, width, dur]);
-  useEffect(() => () => { clearTimeout(settle.current); onScrub(false); }, [onScrub]);
+  }, [start, len, width, dur, sizing]);
+  useEffect(() => () => { clearTimeout(settle.current); clearInterval(edgeDrag.current?.timer); onScrub(false); }, [onScrub]);
 
   function move(t) {
     const next = track.bound(t);
@@ -74,7 +86,7 @@ export function TrimStrip({ frames, grad, dur, start, len, maxLen, onChange, hea
   }
   function scroll(e) {
     // A wider viewport can clamp the previous scroll offset before resize runs.
-    if (e.currentTarget.clientWidth !== width) return;
+    if (edgeDrag.current || sizing || e.currentTarget.clientWidth !== width) return;
     const x = e.currentTarget.scrollLeft;
     if (Math.abs(x - track.position(start)) < 0.51) return;
     const next = track.time(x);
@@ -97,11 +109,76 @@ export function TrimStrip({ frames, grad, dur, start, len, maxLen, onChange, hea
     e.preventDefault();
     move(keys[e.key]);
   }
+  function adjust(edge, delta) {
+    onChange(trimEdge(edge, start, len, delta, dur, max));
+  }
+  function dragBy(state, seconds) {
+    state.delta += seconds;
+    const next = trimEdge(state.edge, state.start, state.len, state.delta, dur, max);
+    // Discard overshoot at a limit so reversing direction works immediately.
+    const actual = state.edge === "start" ? next.start - state.start : next.len - state.len;
+    if (Math.abs(state.delta - actual) > 0.051) state.delta = actual;
+    if (state.lastLen === next.len) return;
+    state.lastLen = next.len;
+    onChange(next);
+  }
+  function begin(e, edge) {
+    if (edgeDrag.current || e.button !== 0 || !e.isPrimary) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const box = rail.current.getBoundingClientRect();
+    clearTimeout(settle.current);
+    lastScroll.current = null;
+    const state = { edge, start, len, id: e.pointerId, x: e.clientX, delta: 0, lastLen: len, scale: track.scale, pad: track.pad };
+    edgeDrag.current = state;
+    setSizing(state);
+    onScrub(true);
+    // Continue expanding when the finger runs out of screen. A tap alone never resizes.
+    state.timer = setInterval(() => {
+      if (!state.moved) return;
+      const outside = edge === "start" ? box.left + 68 - state.x : state.x - box.right + 68;
+      if (outside < 0) return;
+      dragBy(state, (edge === "start" ? -1 : 1) * Math.min(1, (8 + outside) / 80));
+    }, 80);
+  }
+  function stretch(e) {
+    const state = edgeDrag.current;
+    if (!state || state.id !== e.pointerId) return;
+    dragBy(state, (e.clientX - state.x) / state.scale);
+    state.x = e.clientX;
+    state.moved = true;
+  }
+  function finish(e) {
+    if (edgeDrag.current?.id !== e.pointerId) return;
+    clearInterval(edgeDrag.current.timer);
+    edgeDrag.current = null;
+    setSizing(null);
+    onScrub(false);
+  }
+  const handle = edge => {
+    const left = edge === "start";
+    const value = left ? start : +(start + len).toFixed(1);
+    const min = left ? Math.max(0, start + len - max) : start + Math.min(0.5, dur);
+    const upper = left ? start + len - Math.min(0.5, dur) : Math.min(dur, start + max);
+    return <div className={"trim-grip " + edge} role="slider" tabIndex={0}
+      style={{ left: left ? track.pad : track.pad + track.windowWidth }}
+      aria-label={left ? "Trim start" : "Trim end"} aria-valuemin={+min.toFixed(1)}
+      aria-valuemax={+upper.toFixed(1)} aria-valuenow={value} aria-valuetext={fmtSec(value)}
+      onPointerDown={e => begin(e, edge)} onPointerMove={stretch}
+      onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
+      onKeyDown={e => {
+        const step = e.shiftKey ? 1 : 0.1;
+        const keys = { ArrowLeft: -step, ArrowRight: step, Home: min - value, End: upper - value };
+        if (!(e.key in keys)) return;
+        e.preventDefault();
+        adjust(edge, keys[e.key]);
+      }} />;
+  };
   return (
     <div className="film-editor">
       <div className="film-row">
-        <button className="film-arrow" aria-label="Shorten clip by 0.1 seconds" disabled={len <= 0.5}
-          onClick={() => { haptic("tap"); length(len - 0.1); }}>−</button>
+        <button className="film-arrow" aria-label="Move 0.1 seconds earlier" disabled={start <= 0}
+          onClick={() => { haptic("tap"); move(start - 0.1); }}>−</button>
         <div className="film-viewport">
           <div ref={rail} className="film-rail" role="slider" tabIndex={0} aria-label="Clip start"
             aria-valuemin={0} aria-valuemax={track.last} aria-valuenow={start} aria-valuetext={fmtSec(start)}
@@ -121,12 +198,14 @@ export function TrimStrip({ frames, grad, dur, start, len, maxLen, onChange, hea
               })}
             </div>
           </div>
-          <div className="film-selection" style={{ width: track.windowWidth }} aria-hidden="true">
+          <div className="film-selection" style={{ width: track.windowWidth, left: track.pad, transform: "none" }} aria-hidden="true">
             <span ref={headRef} />
           </div>
+          {handle("start")}
+          {handle("end")}
         </div>
-        <button className="film-arrow" aria-label="Lengthen clip by 0.1 seconds" disabled={len >= max}
-          onClick={() => { haptic("tap"); length(len + 0.1); }}>+</button>
+        <button className="film-arrow" aria-label="Move 0.1 seconds later" disabled={start >= track.last}
+          onClick={() => { haptic("tap"); move(start + 0.1); }}>+</button>
       </div>
       <div className="stack gap8" style={{ marginTop: 6 }}>
         <div className="hrow between gap8" style={{ alignItems: "baseline" }}>
@@ -135,7 +214,7 @@ export function TrimStrip({ frames, grad, dur, start, len, maxLen, onChange, hea
         </div>
         <Opts value={+len.toFixed(1)} onChange={length} options={[1, 1.5, 2, 2.5].map(l => ({ id: l, label: l + "s", disabled: l > max }))} />
       </div>
-      <span className="small faint" style={{ lineHeight: 1.4 }}>Swipe to move · − and + adjust length by 0.1s</span>
+      <span className="small faint" style={{ lineHeight: 1.4 }}>Drag either gold handle to trim. Swipe to move or use − and + to jog by 0.1s.</span>
     </div>
   );
 }

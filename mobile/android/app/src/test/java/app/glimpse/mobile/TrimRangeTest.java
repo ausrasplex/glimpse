@@ -19,6 +19,23 @@ public class TrimRangeTest {
         assertEquals(0, r.start);
     }
 
+    @Test public void edgesKeepTheOppositeEndpoint() {
+        TrimRange r = new TrimRange(64200, 100, 322, 20);
+        r.trim(true, 300);
+        assertEquals(342, r.end());
+        r.trim(false, 475);
+        assertEquals(300, r.start);
+        assertEquals(400, r.end());
+        r.trim(true, 499);
+        assertEquals(395, r.start);
+        r.trim(false, 0);
+        assertEquals(400, r.end());
+        r.move(620);
+        r.trim(false, 700);
+        assertEquals(642, r.end());
+        assertEquals(620, r.start);
+    }
+
     @Test public void shortAndLongClips() {
         TrimRange r = new TrimRange(733, 100, -1, 10);
         assertEquals(0, r.start);

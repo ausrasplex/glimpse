@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { timeline, visibleTiles } from "../src/client/timeline";
+import { timeline, trimEdge, visibleTiles } from "../src/client/timeline";
 
 test("the filmstrip extends off screen and centres the first and last selections", () => {
   const t = timeline(360, 64.2, 2);
@@ -42,4 +42,18 @@ test("only visible and nearby frames are mounted, even for an hour of footage", 
     const end = tiles[tiles.length - 1];
     assert.ok(end.at + end.width / t.scale >= start + 1);
   }
+});
+
+
+test("dragging one edge leaves the opposite trim point in place", () => {
+  assert.deepEqual(trimEdge("start", 32.2, 2, -3.4, 64.2, 10), { start: 28.8, len: 5.4 });
+  assert.deepEqual(trimEdge("end", 32.2, 2, 3.4, 64.2, 10), { start: 32.2, len: 5.4 });
+  assert.deepEqual(trimEdge("start", 32.2, 2, -100, 64.2, 10), { start: 24.2, len: 10 });
+  assert.deepEqual(trimEdge("end", 32.2, 2, 100, 64.2, 10), { start: 32.2, len: 10 });
+});
+test("handles cannot cross or exceed either video boundary", () => {
+  assert.deepEqual(trimEdge("start", 1, 2, -30, 12, 10), { start: 0, len: 3 });
+  assert.deepEqual(trimEdge("start", 1, 2, 30, 12, 10), { start: 2.5, len: 0.5 });
+  assert.deepEqual(trimEdge("end", 9, 1, 30, 12, 10), { start: 9, len: 3 });
+  assert.deepEqual(trimEdge("end", 9, 1, -30, 12, 10), { start: 9, len: 0.5 });
 });

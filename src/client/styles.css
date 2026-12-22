@@ -267,3 +267,9 @@ textarea.input { resize: none; line-height: 1.45; }
 .film-selection span { position: absolute; left: 0; top: 4px; bottom: 4px; width: 2px; background: white; box-shadow: 0 0 4px #0009; }
 .film-duration { color: var(--accent); font-size: 13px; white-space: nowrap; }
 .film-duration input { width: 6.5ch; background: transparent; color: inherit; border: 0; font: inherit; text-align: right; padding: 8px 2px; }
+.trim-grip { position: absolute; inset-block: 0; width: 36px; transform: translateX(-50%); display: grid; place-items: center; touch-action: none; cursor: ew-resize; user-select: none; }
+.trim-grip.start { margin-left: -9px; }
+.trim-grip.end { margin-left: 9px; }
+.trim-grip::before { content: ""; width: 22px; height: 100%; border-radius: 6px; background: var(--accent); }
+.trim-grip::after { content: ""; position: absolute; height: 23px; width: 4px; border-radius: 4px; background: var(--accent-ink); opacity: .72; }
+.trim-grip:active::before, .trim-grip:focus-visible::before { outline: 2px solid white; outline-offset: -3px; }

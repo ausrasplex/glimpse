@@ -32,7 +32,7 @@ public final class MomentActivity extends Activity {
     private boolean silentPreview, retried;
     private volatile long lastFrame;
     private long lastProgress, lastPosition;
-    private Button length, next, play, sound, shorter, longer;
+    private Button length, next, play, sound, earlier, later;
     private boolean muted, paused, dragging, rendered;
     private int start, size;
     private boolean clipOnly;
@@ -293,10 +293,10 @@ public final class MomentActivity extends Activity {
 
     private void addControls() {
         LinearLayout line = row(controls);
-        shorter = step(line, "−", "Shorten clip by 0.1 seconds", () -> resize(range.length - 1), 64);
+        earlier = step(line, "−", "Move 0.1 seconds earlier", () -> jog(-1), 64);
         strip = new MomentStrip(this, getIntent().getData(), range, this::scrub);
         wide(line, strip, 64);
-        longer = step(line, "+", "Lengthen clip by 0.1 seconds", () -> resize(range.length + 1), 64);
+        later = step(line, "+", "Move 0.1 seconds later", () -> jog(1), 64);
         length.setVisibility(View.VISIBLE);
         controls.setPadding(dp(8), 0, dp(8), 0);
         LinearLayout labels = row(controls);
@@ -322,7 +322,7 @@ public final class MomentActivity extends Activity {
             if (i > 0) params.setMarginStart(dp(6));
             quick.addView(preset, params);
         }
-        TextView help = caption("Swipe to move · − and + adjust length by 0.1s", 12);
+        TextView help = caption("Drag either gold handle to trim. Swipe to move or use − and + to jog by 0.1s.", 12);
         help.setPadding(0, dp(10), 0, dp(16));
         controls.addView(help, -1, -2);
         next = button(null, "Next: note & mood", () -> complete(false));
@@ -355,9 +355,9 @@ public final class MomentActivity extends Activity {
         return shape;
     }
 
+    private int shownLength;
     private void updateLength() {
-        enabled(shorter, range.length > 5);
-        enabled(longer, range.length < range.limit);
+        shownLength = range.length;
         length.setText(seconds(range.length));
         length.setContentDescription("Set custom length, " + seconds(range.length));
         for (int i = 0; i < presets.length; i++) {
@@ -387,12 +387,16 @@ public final class MomentActivity extends Activity {
     }
 
     private static String seconds(int n) { return (n / 10) + "." + (n % 10) + "s"; }
+    private void jog(int delta) { strip.stop(); scrub(range.start + delta, false); }
     private void resize(int n) { strip.stop(); range.resize(n); updateLength(); scrub(range.start, false); }
 
     private void scrub(int value, boolean moving) {
         if (player == null || range == null) return;
         dragging = moving;
         range.move(value);
+        enabled(earlier, range.start > 0);
+        enabled(later, range.end() < range.duration);
+        if (shownLength != range.length) updateLength();
         if (moving || paused || askingDate()) player.pause();
         player.seekTo(range.startMs());
         resetProgress();
