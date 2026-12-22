@@ -1,5 +1,7 @@
 ## Glimpse 0.3.0 · Timeline preview
 
+- Tap the info icon on a saved video to see its selection, source details and latest processing result. Admins can check HDR, rebuild playback or regenerate thumbnails for that upload across its projects. Update the server and worker together. Some details need a recent source processing record.
+
 - The standard editor opens by default and starts uploading the original while you trim online. For clip-only export, select **Use native video editor** before recording or picking from the phone gallery.
 - Swipe to move the selection or jog it by 0.1 seconds with − and +. Drag either gold handle to trim that end. Hold near the edge to extend beyond the quick presets, up to the source or server limit.
 - The filmed date prompt pauses the preview until you choose a date. Tap the duration on the preview to enter a custom length.

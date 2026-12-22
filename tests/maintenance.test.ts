@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { adminStartMaintenance, adminCancelMaintenance } from "../src/server/maintenance";
+import { adminStartMaintenance, adminCancelMaintenance, adminReprocessClip } from "../src/server/maintenance";
 import type { Ctx } from "../src/server/actions/types";
 import { mediaOut } from "../src/server/bootstrap";
 import { sdrStill } from "../src/worker/ff";
@@ -30,4 +30,16 @@ test("HLG rolls off highlights without desaturation while PQ and SDR stay unchan
   assert.match(filter("smpte2084"), /mobius:param=0\.8:desat=0,/);
   assert.equal(filter("bt709"), "");
   assert.equal(filter(null), "");
+});
+
+test("single-video jobs reject non-admins and never fall back to a library-wide job", async () => {
+  const admin = { user: { role: "ADMIN" } } as Ctx;
+  const member = { user: { role: "USER" } } as Ctx;
+  for (const mode of ["hdr", "videos", "thumbnails"]) {
+    await assert.rejects(adminReprocessClip(member, { mediaId: "m", mode }), { status: 403 });
+    for (const mediaId of [undefined, null, 42, "", "  "])
+      await assert.rejects(adminReprocessClip(admin, { mediaId, mode }), { status: 400 });
+  }
+  for (const mode of ["retry", "unknown", ["hdr"], null])
+    await assert.rejects(adminReprocessClip(admin, { mediaId: "m", mode }), { status: 400 });
 });
