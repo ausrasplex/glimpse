@@ -1,0 +1,55 @@
+name: Glimpse Media3 server review
+on:
+  push:
+    branches: ["chatgpt/review-media3-1d1771d"]
+permissions:
+  contents: read
+  packages: write
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      IMAGE: ghcr.io/ausrasplex/glimpse:media3-1d1771d
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1d1771d5d394dccfbf889aaee508b1a0fdffbdc2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npm test && npm run typecheck
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: ghcr.io/ausrasplex/glimpse:media3-1d1771d
+          cache-from: type=gha,scope=glimpse-amd64
+          build-args: GLIMPSE_VERSION=media3-1d1771d
+          labels: |
+            org.opencontainers.image.source=https://github.com/ausrasplex/glimpse
+            org.opencontainers.image.revision=1d1771d5d394dccfbf889aaee508b1a0fdffbdc2
+      - name: Boot isolated server and verify migration 0009
+        run: |
+          set -eu
+          docker network create review
+          docker run -d --name db --network review -e POSTGRES_PASSWORD=review postgres:17-alpine
+          docker run -d --name cache --network review redis:7-alpine
+          for n in {1..30}; do docker exec db pg_isready -h 127.0.0.1 -U postgres && break; sleep 2; done
+          docker run -d --name glimpse --network review -p 127.0.0.1:3010:3000 -e DATABASE_URL=postgresql://postgres:review@db:5432/postgres -e REDIS_URL=redis://cache:6379 -e APP_URL=http://localhost:3010 -e SECRET_KEY="$(openssl rand -hex 32)" "$IMAGE"
+          for n in {1..60}; do curl -fs http://localhost:3010/api/health | grep -qx ok && break; sleep 2; done
+          curl -fsS http://localhost:3010/api/health | grep -qx ok || { docker logs glimpse; exit 1; }
+          docker exec db psql -U postgres -Atc "select column_default from information_schema.columns where table_name='entries' and column_name='share_original'" | grep -qx false
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3010/api/files/entry/test/source/test)" = 404
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish and inspect review tag
+        run: |
+          docker push "$IMAGE"
+          docker buildx imagetools inspect "$IMAGE"
