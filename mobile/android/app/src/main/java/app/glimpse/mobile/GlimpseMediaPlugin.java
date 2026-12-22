@@ -451,6 +451,7 @@ public class GlimpseMediaPlugin extends Plugin {
             call.reject("Expected a local MediaStore video");
             return;
         }
+        work.execute(() -> ClipExport.prune(getContext()));
         Intent intent = new Intent(getContext(), MomentActivity.class).setData(uri)
             .putExtra("maximum", Math.min(360000, call.getInt("maximum", 100)))
             .putExtra("start", call.getInt("start", -1).intValue())
@@ -471,6 +472,11 @@ public class GlimpseMediaPlugin extends Plugin {
                 out.put(key, data.getIntExtra(key, -1));
             out.put("muted", data.getBooleanExtra("muted", false));
             out.put("standard", data.getBooleanExtra("standard", false));
+            if (data.getBooleanExtra("clipOnly", false)) {
+                out.put("clipOnly", true);
+                out.put("clipUri", data.getStringExtra("clipUri"));
+                out.put("clipBytes", data.getLongExtra("clipBytes", 0L));
+            }
         }
         call.resolve(out);
     }

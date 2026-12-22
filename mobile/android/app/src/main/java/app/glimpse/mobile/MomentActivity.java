@@ -31,6 +31,9 @@ public final class MomentActivity extends Activity {
     private Button length, next, play, sound, earlier, later, shorter, longer;
     private boolean muted, paused, dragging, rendered;
     private int start, size;
+    private boolean clipOnly;
+    private ClipExport export;
+    private AlertDialog progress;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -39,6 +42,7 @@ public final class MomentActivity extends Activity {
         size = args.getInt("length", 10);
         muted = args.getBoolean("muted");
         paused = args.getBoolean("paused");
+        clipOnly = args.getBoolean("clipOnly");
     }
 
     private void remember(Bundle state) {
@@ -46,6 +50,7 @@ public final class MomentActivity extends Activity {
         state.putInt("length", range == null ? size : range.length);
         state.putBoolean("muted", muted);
         state.putBoolean("paused", paused);
+        state.putBoolean("clipOnly", clipOnly);
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -116,6 +121,15 @@ public final class MomentActivity extends Activity {
             player.setVolume(muted ? 0 : 1);
         });
         button(actions, "Standard editor", () -> complete(true));
+        // Existing uploads can be adjusted, but their source cannot be replaced here.
+        if (getIntent().getIntExtra("start", -1) < 0) {
+            CheckBox mode = new CheckBox(this);
+            mode.setText("Upload selected clip only");
+            mode.setChecked(clipOnly);
+            mode.setTextColor(Color.WHITE);
+            mode.setOnCheckedChangeListener((button, checked) -> clipOnly = checked);
+            root.addView(mode, -1, dp(44));
+        }
         times = new TextView(this);
         times.setGravity(Gravity.CENTER);
         times.setText("Opening video…");
@@ -162,7 +176,7 @@ public final class MomentActivity extends Activity {
         });
         player.setMediaItem(MediaItem.fromUri(getIntent().getData()));
         player.prepare();
-        main.postDelayed(() -> { if (!rendered || range == null) fallback(); }, 12000);
+        main.postDelayed(() -> { if (export == null && (!rendered || range == null)) fallback(); }, 12000);
     }
 
     private Button step(LinearLayout parent, String label, String description, Runnable click, int height) {
@@ -308,13 +322,31 @@ public final class MomentActivity extends Activity {
     };
 
     private void fallback() {
-        if (player == null || isFinishing()) return;
+        if (player == null || isFinishing() || export != null) return;
+        if (clipOnly) {
+            Toast.makeText(this, "Preview failed. Nothing was uploaded.", Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
         Toast.makeText(this, "Opening the standard editor for this video", Toast.LENGTH_SHORT).show();
         complete(true);
     }
 
     private void complete(boolean standard) {
-        if (isFinishing()) return;
+        if (isFinishing() || export != null) return;
+        if (clipOnly) {
+            if (standard) {
+                Toast.makeText(this, "Switch off clip-only upload to use the standard editor.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            strip.stop();
+            new AlertDialog.Builder(this).setTitle("Upload just " + seconds(range.length) + "?")
+                .setMessage("The original stays on your phone. Future edits in Glimpse will be limited to this clip."
+                    + (muted ? " The exported clip will have no audio." : ""))
+                .setNegativeButton("Back", null)
+                .setPositiveButton("Export clip", (dialog, which) -> exportClip()).show();
+            return;
+        }
         Bundle data = new Bundle();
         remember(data);
         data.putBoolean("standard", standard);
@@ -323,7 +355,53 @@ public final class MomentActivity extends Activity {
         finish();
     }
 
+    private void exportClip() {
+        if (range == null || export != null || isFinishing()) return;
+        export = new ClipExport();
+        paused = true;
+        play.setText("Play");
+        player.pause();
+        player.stop();
+        progress = new AlertDialog.Builder(this)
+            .setTitle("Exporting " + seconds(range.length))
+            .setMessage("Keep Glimpse open while your phone prepares the clip.")
+            .setCancelable(false)
+            .setNegativeButton("Cancel", (dialog, which) -> abortExport(false)).show();
+        export.start(getApplicationContext(), getIntent().getData(), range, muted, new ClipExport.Callback() {
+            @Override public void ready(android.net.Uri uri, long bytes) {
+                export = null;
+                progress.dismiss();
+                progress = null;
+                Intent data = new Intent().putExtra("clipOnly", true)
+                    .putExtra("clipUri", uri.toString()).putExtra("clipBytes", bytes)
+                    .putExtra("start", 0).putExtra("length", range.length)
+                    .putExtra("duration", range.length).putExtra("muted", muted);
+                setResult(RESULT_OK, data);
+                finish();
+            }
+            @Override public void failed() { abortExport(true); }
+        });
+    }
+
+    private void abortExport(boolean failed) {
+        if (export == null) return;
+        export.cancel();
+        export = null;
+        progress.dismiss();
+        progress = null;
+        if (failed) Toast.makeText(this, "Couldn’t export this clip. Nothing was uploaded.", Toast.LENGTH_LONG).show();
+        player.seekTo(range.startMs());
+        player.prepare();
+    }
+
     @Override protected void onStop() {
+        if (export != null) {
+            export.cancel();
+            export = null;
+            progress.dismiss();
+            progress = null;
+            Toast.makeText(this, "Export interrupted. Choose Next to retry.", Toast.LENGTH_SHORT).show();
+        }
         main.removeCallbacksAndMessages(null);
         if (strip != null) { strip.close(); strip = null; }
         if (range != null) { start = range.start; size = range.length; range = null; }

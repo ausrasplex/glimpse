@@ -18,3 +18,19 @@ test("invalid native times never skip the editor", () => {
   for (const fields of [{ start: -1 }, { start: 623 }, { length: 4 }, { length: 21 }, { duration: NaN }, { length: 10.2 }])
     assert.equal(nativeTrim({ ...clip, ...fields }, 20).action, "standard");
 });
+
+const exported = {
+  clipOnly: true, start: 0, length: 20, duration: 20, muted: true, clipBytes: 123456,
+  clipUri: "content://app.glimpse.mobile.fileprovider/my_cache_images/moment-exports/b938f58a-c4d1-4770-a7e5-ff704b83eb71.mp4"
+};
+test("local exports use only the short MP4 and its own timeline", () => {
+  const choice = nativeTrim(exported, 100);
+  assert.equal(choice.action, "confirm");
+  assert.deepEqual(choice.file, { uri: exported.clipUri, size: 123456, type: "video/mp4", name: "Glimpse-clip.mp4", duration: 2 });
+  assert.deepEqual(choice.selection, { start: 0, len: 2, duration: 2, muted: true, clipOnly: true });
+});
+test("incomplete exports never fall back to sending the original", () => {
+  for (const change of [{ clipBytes: 0 }, { clipUri: undefined }, { clipUri: "content://media/video/8" },
+    { start: 322 }, { duration: 321 }, { standard: true }, { clipOnly: false }, { length: -1 }])
+    assert.equal(nativeTrim({ ...exported, ...change }, 100).action, "cancel");
+});

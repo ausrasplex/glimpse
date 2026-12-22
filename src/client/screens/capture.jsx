@@ -349,9 +349,15 @@ export function Trim({ params }) {
       try {
         choice = nativeTrim(await phone.editMoment(f.uri, maximum), maximum);
       } catch {
-        if (mounted.current) toast("Opening the standard video editor.", null, "warn");
+        if (mounted.current) toast("Couldn’t open the video editor. Nothing was uploaded.", null, "warn");
+        return;
       } finally { choosing.current = false; }
       if (!mounted.current || choice?.action === "cancel") return;
+      if (choice.file) {
+        // Retain the recorded day and orientation, but only pass the exported file to the uploader.
+        f = { ...choice.file, taken: f.taken, width: f.width, height: f.height, kind: "video" };
+        type = f.type;
+      }
     }
     abandon(draft);
     const url = localUrl(f);
@@ -706,7 +712,8 @@ export function NoteMood() {
               <button className="chipbtn" onClick={() => setDateOpen(true)}>Change</button>
             </div>
             <span className="small faint num">{d.len.toFixed(1)}s{d.muted && d.kind !== "photo" ? " · muted" : ""}</span>
-            {d.nativeTrim && phone?.editMoment && uploads[d.liveId]?.file?.uri ? <button className="chipbtn" disabled={saving} onClick={editAgain}>Adjust moment</button> : null}
+            {d.clipOnly ? <span className="small muted">Clip only · {(d.size / 1048576).toFixed(1)} MB</span> : null}
+            {d.nativeTrim && !d.clipOnly && phone?.editMoment && uploads[d.liveId]?.file?.uri ? <button className="chipbtn" disabled={saving} onClick={editAgain}>Adjust moment</button> : null}
             <span className="sec" style={{ fontSize: 10.5 }}>Adding to</span>
             <div className="hrow wrap gap6">
               {names.map((p) => { const x = S.myProjects(db, me.id).find((y) => y.p.id === p.id); const col = x ? x.cat.color : "#5BA3A0"; return <span key={p.id} className="tag" style={{ background: hexA(col, 0.15), color: col, fontSize: 11.5, padding: "4px 9px" }}><span className="dot" style={{ width: 6, height: 6, background: col }} />{p.name}</span>; })}
