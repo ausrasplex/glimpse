@@ -25,9 +25,10 @@ public final class MomentActivity extends Activity {
     private LinearLayout controls;
     private MomentStrip strip;
     private TrimRange range;
-    private SeekBar overview;
+    private static final int[] PRESETS = {10, 15, 20, 25};
+    private final Button[] presets = new Button[PRESETS.length];
     private TextView times;
-    private Button length, next, play, sound;
+    private Button length, next, play, sound, earlier, later, shorter, longer;
     private boolean muted, paused, dragging, rendered;
     private int start, size;
 
@@ -119,7 +120,16 @@ public final class MomentActivity extends Activity {
         times.setGravity(Gravity.CENTER);
         times.setText("Opening video…");
         times.setTextColor(Color.WHITE);
-        root.addView(times, -1, dp(32));
+        LinearLayout timing = row(root);
+        earlier = step(timing, "‹", "Move 0.1 seconds earlier", () -> move(-1), 44);
+        times.setTextSize(13);
+        wide(timing, times, 44);
+        later = step(timing, "›", "Move 0.1 seconds later", () -> move(1), 44);
+        length = button(null, "", this::customLength);
+        length.setVisibility(View.INVISIBLE);
+        length.setBackgroundColor(Color.TRANSPARENT);
+        length.setTextColor(GOLD);
+        timing.addView(length, dp(76), dp(44));
         controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.VERTICAL);
         root.addView(controls, -1, -2);
@@ -155,43 +165,98 @@ public final class MomentActivity extends Activity {
         main.postDelayed(() -> { if (!rendered || range == null) fallback(); }, 12000);
     }
 
+    private Button step(LinearLayout parent, String label, String description, Runnable click, int height) {
+        Button b = button(null, label, click);
+        b.setContentDescription(description);
+        b.setTextSize(24);
+        b.setBackgroundColor(height == 64 ? 0xff262421 : Color.TRANSPARENT);
+        b.setEnabled(false);
+        parent.addView(b, dp(44), dp(height));
+        return b;
+    }
+
+    private void enabled(Button b, boolean active) {
+        b.setEnabled(active);
+        b.setAlpha(active ? 1f : .35f);
+    }
+
     private void addControls() {
         LinearLayout line = row(controls);
-        Button earlier = button(null, "‹", () -> move(-1));
-        earlier.setContentDescription("Move 0.1 seconds earlier");
-        line.addView(earlier, dp(48), dp(64));
+        shorter = step(line, "−", "Shorten clip by 0.1 seconds", () -> resize(range.length - 1), 64);
         strip = new MomentStrip(this, getIntent().getData(), range, this::scrub);
         wide(line, strip, 64);
-        Button later = button(null, "›", () -> move(1));
-        later.setContentDescription("Move 0.1 seconds later");
-        line.addView(later, dp(48), dp(64));
-        overview = new SeekBar(this);
-        overview.setContentDescription("Jump through video");
-        controls.addView(overview, -1, dp(44));
-        overview.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onStartTrackingTouch(SeekBar bar) { strip.stop(); scrub(range.start, true); }
-            public void onProgressChanged(SeekBar bar, int value, boolean user) {
-                if (user) scrub(value, bar.isPressed() || dragging);
-            }
-            public void onStopTrackingTouch(SeekBar bar) { scrub(bar.getProgress(), false); }
-        });
-        LinearLayout adjust = row(controls);
-        button(adjust, "− 0.1s", () -> resize(range.length - 1));
-        length = button(adjust, "Length", this::customLength);
-        length.setTextColor(GOLD);
-        button(adjust, "+ 0.1s", () -> resize(range.length + 1));
+        longer = step(line, "+", "Lengthen clip by 0.1 seconds", () -> resize(range.length + 1), 64);
+        length.setVisibility(View.VISIBLE);
+        controls.setPadding(dp(8), 0, dp(8), 0);
+        LinearLayout labels = row(controls);
+        labels.setPadding(0, dp(16), 0, dp(8));
+        TextView heading = caption("QUICK LENGTH", 11);
+        heading.setTypeface(null, android.graphics.Typeface.BOLD);
+        heading.setLetterSpacing(.05f);
+        labels.addView(heading);
+        TextView hint = caption("Keeps your start, moves the end", 12);
+        hint.setGravity(Gravity.END);
+        labels.addView(hint, new LinearLayout.LayoutParams(0, -2, 1));
+
         LinearLayout quick = row(controls);
-        for (int n : new int[]{10,15,20,25}) {
-            button(quick, seconds(n), () -> resize(n)).setEnabled(n <= range.limit);
+        for (int i = 0; i < PRESETS.length; i++) {
+            int n = PRESETS[i];
+            Button preset = button(null, n % 10 == 0 ? n / 10 + "s" : seconds(n), () -> resize(n));
+            presets[i] = preset;
+            preset.setEnabled(n <= range.limit);
+            preset.setAlpha(preset.isEnabled() ? 1f : .4f);
+            preset.setTextSize(13);
+            preset.setTypeface(null, android.graphics.Typeface.BOLD);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(40), 1);
+            if (i > 0) params.setMarginStart(dp(6));
+            quick.addView(preset, params);
         }
-        next = button(null, "Next · note & mood", () -> complete(false));
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(GOLD);
-        background.setCornerRadius(dp(16));
-        next.setBackground(background);
+        TextView help = caption("Swipe to move · − and + adjust length by 0.1s", 12);
+        help.setPadding(0, dp(10), 0, dp(16));
+        controls.addView(help, -1, -2);
+        next = button(null, "Next: note & mood", () -> complete(false));
+        next.setBackground(rounded(GOLD, 14));
         next.setTextColor(DARK);
+        next.setTextSize(15);
+        next.setTypeface(null, android.graphics.Typeface.BOLD);
         next.setEnabled(rendered);
-        controls.addView(next, -1, dp(50));
+        controls.addView(next, -1, dp(48));
+        Button change = button(null, "Choose a different video", this::finish);
+        change.setBackgroundColor(Color.TRANSPARENT);
+        change.setTextColor(0xffe0786e);
+        change.setTextSize(13);
+        controls.addView(change, -1, dp(48));
+        updateLength();
+    }
+
+    private TextView caption(String text, int size) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(size);
+        view.setTextColor(0xff9b958c);
+        return view;
+    }
+
+    private GradientDrawable rounded(int color, int radius) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(radius));
+        return shape;
+    }
+
+    private void updateLength() {
+        enabled(shorter, range.length > 5);
+        enabled(longer, range.length < range.limit);
+        length.setText(seconds(range.length));
+        length.setContentDescription("Set custom length, " + seconds(range.length));
+        for (int i = 0; i < presets.length; i++) {
+            boolean selected = range.length == PRESETS[i];
+            GradientDrawable shape = rounded(selected ? 0x24e8a33d : 0xff1c1b19, 10);
+            shape.setStroke(dp(1), selected ? GOLD : 0xff2e2c29);
+            presets[i].setBackground(shape);
+            presets[i].setSelected(selected);
+            presets[i].setTextColor(selected ? 0xfff2efe9 : 0xff9b958c);
+        }
     }
 
     private void customLength() {
@@ -215,7 +280,7 @@ public final class MomentActivity extends Activity {
         return String.format(Locale.US, "%d:%02d.%d", n / 600, n / 10 % 60, n % 10);
     }
     private void move(int delta) { strip.stop(); scrub(range.start + delta, false); }
-    private void resize(int n) { strip.stop(); range.resize(n); scrub(range.start, false); }
+    private void resize(int n) { strip.stop(); range.resize(n); updateLength(); scrub(range.start, false); }
 
     private void scrub(int value, boolean moving) {
         if (player == null || range == null) return;
@@ -224,10 +289,9 @@ public final class MomentActivity extends Activity {
         player.setPlayWhenReady(!paused && !moving);
         player.seekTo(range.startMs());
         strip.clock(range.startMs());
-        times.setText(time(range.start) + " – " + time(range.end()) + "   /   " + time(range.duration));
-        overview.setMax(range.duration - range.length);
-        overview.setProgress(range.start);
-        length.setText(seconds(range.length));
+        enabled(earlier, range.start > 0);
+        enabled(later, range.end() < range.duration);
+        times.setText(time(range.start) + " – " + time(range.end()) + "\n" + time(range.duration) + " total");
     }
 
     private final Runnable clock = new Runnable() {

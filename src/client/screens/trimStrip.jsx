@@ -100,7 +100,7 @@ export function TrimStrip({ frames, grad, dur, start, len, maxLen, onChange, hea
     move(keys[e.key]);
   }
   const arrow = dir => (
-    <button className="film-arrow" disabled={dir < 0 ? start <= 0 : start >= track.last}
+    <button className="film-nudge" disabled={dir < 0 ? start <= 0 : start >= track.last}
       aria-label={dir < 0 ? "Move 0.1 seconds earlier" : "Move 0.1 seconds later"}
       onClick={() => { haptic("tap"); move(start + dir / 10); }}>
       <Icon name={dir < 0 ? "chevL" : "chevR"} size={22} />
@@ -109,11 +109,20 @@ export function TrimStrip({ frames, grad, dur, start, len, maxLen, onChange, hea
   return (
     <div className="film-editor">
       <div className="hrow between num film-times">
-        <span>{fmtSec(start)} <span className="muted">–</span> {fmtSec(+(start + len).toFixed(1))}</span>
-        <span className="small muted">{fmtSec(dur)} total</span>
+        {arrow(-1)}
+        <span className="stack">
+          <span>{fmtSec(start)} <span className="muted">–</span> {fmtSec(+(start + len).toFixed(1))}</span>
+          <span className="small muted">{fmtSec(dur)} total</span>
+        </span>
+        {arrow(1)}
+          <label className="num film-duration"><input aria-label="Clip length in seconds" inputMode="decimal" value={custom ?? len.toFixed(1)}
+            onFocus={e => e.target.select()} onChange={e => setCustom(e.target.value)}
+            onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }}
+            onBlur={() => { if (custom?.trim()) length(Number(custom.replace(",", "."))); setCustom(null); }} />s</label>
       </div>
       <div className="film-row">
-        {arrow(-1)}
+        <button className="film-arrow" aria-label="Shorten clip by 0.1 seconds" disabled={len <= 0.5}
+          onClick={() => { haptic("tap"); length(len - 0.1); }}>−</button>
         <div className="film-viewport">
           <div ref={rail} className="film-rail" role="slider" tabIndex={0} aria-label="Clip start"
             aria-valuemin={0} aria-valuemax={track.last} aria-valuenow={start} aria-valuetext={fmtSec(start)}
@@ -137,23 +146,17 @@ export function TrimStrip({ frames, grad, dur, start, len, maxLen, onChange, hea
             <span ref={headRef} />
           </div>
         </div>
-        {arrow(1)}
+        <button className="film-arrow" aria-label="Lengthen clip by 0.1 seconds" disabled={len >= max}
+          onClick={() => { haptic("tap"); length(len + 0.1); }}>+</button>
       </div>
-      <input className="film-overview" type="range" aria-label="Jump through video" min={0} max={track.last} step={0.1}
-        value={start} disabled={!track.last} aria-valuetext={fmtSec(start)} onChange={e => move(+e.target.value)} />
-      <div className="hrow between gap8">
-        <span className="sec">Clip length</span>
-        <div className="hrow film-duration">
-          <button aria-label="Shorten clip" disabled={len <= 0.5} onClick={() => length(len - 0.1)}>−</button>
-          <label className="num"><input aria-label="Clip length in seconds" inputMode="decimal" value={custom ?? len.toFixed(1)}
-            onFocus={e => e.target.select()} onChange={e => setCustom(e.target.value)}
-            onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }}
-            onBlur={() => { if (custom?.trim()) length(Number(custom.replace(",", "."))); setCustom(null); }} />s</label>
-          <button aria-label="Lengthen clip" disabled={len >= max} onClick={() => length(len + 0.1)}>+</button>
+      <div className="stack gap8" style={{ marginTop: 6 }}>
+        <div className="hrow between gap8" style={{ alignItems: "baseline" }}>
+          <span className="sec">Quick length</span>
+          <span className="small faint">Keeps your start, moves the end</span>
         </div>
+        <Opts value={+len.toFixed(1)} onChange={length} options={[1, 1.5, 2, 2.5].map(l => ({ id: l, label: l + "s", disabled: l > max }))} />
       </div>
-      <Opts value={len} onChange={length} options={[1, 1.5, 2, 2.5].map(l => ({ id: l, label: l + "s", disabled: l > max }))} />
-      <span className="small muted">Swipe the strip to choose a moment. Use the arrows to move by 0.1s.</span>
+      <span className="small faint" style={{ lineHeight: 1.4 }}>Swipe to move · − and + adjust length by 0.1s</span>
     </div>
   );
 }
