@@ -97,7 +97,7 @@ export const replaceEntryMedia: Action = async ({ db, user, settings }, a) => {
     if (m.status === "FAILED") fail(400, "That file couldn't be processed, so it can't be used. Choose another one.");
     if (m.id === e!.mediaId) fail(400, "That's the clip it already uses.");
     await setClip(tx, m, a, settings.clipLimit);
-    await tx.update(schema.entries).set({ mediaId: m.id, trimStart: null, trimEnd: null }).where(and(eq(schema.entries.mediaId, e!.mediaId), eq(schema.entries.authorId, user.id)));
+    await tx.update(schema.entries).set({ mediaId: m.id, shareOriginal: false, trimStart: null, trimEnd: null }).where(and(eq(schema.entries.mediaId, e!.mediaId), eq(schema.entries.authorId, user.id)));
     await gcMedia(tx, [e!.mediaId]);
   });
   if (kind === "video") await enqueue.makePoster(str(a.mediaId, 60)).catch(() => undefined);
@@ -241,4 +241,20 @@ export const immichImport: Action = async ({ db, user, settings }, a) => {
   await db.insert(schema.media).values({ id: mid, ownerId: user.id, kind, status: "UPLOADING", immichAssetId: assetId, motion: kind === "photo" ? "in" : null, clipStart: 0, clipEnd: kind === "photo" ? 2 : 1 });
   await enqueue.importImmich(mid, user.id, assetId);
   return { mediaId: mid };
+};
+
+// Only the uploader can grant access, and a stale dialog cannot grant it on a replacement.
+export const setOriginalSharing: Action = async ({ db, user }, { entryId, mediaId, enabled }) => {
+  if (typeof entryId !== "string" || typeof mediaId !== "string" || typeof enabled !== "boolean")
+    return fail(400, "Choose an entry and a sharing setting.");
+  const e = schema.entries;
+  const m = await myMedia(db, mediaId, user.id);
+  if (enabled && (m.kind !== "video" || m.status !== "READY" || !m.originalKey))
+    return fail(409, "Original video unavailable.");
+  const entry = await db.query.entries.findFirst({ where: and(eq(e.id, entryId), eq(e.mediaId, mediaId)) });
+  if (!entry) return fail(404, "Entry unavailable.");
+  await requireMember(db, entry.projectId, user.id);
+  const changed = await db.update(e).set({ shareOriginal: enabled })
+    .where(and(eq(e.id, entryId), eq(e.mediaId, mediaId), eq(e.projectId, entry.projectId))).returning({ id: e.id });
+  if (!changed.length) return fail(409, "Entry changed. Open it again.");
 };

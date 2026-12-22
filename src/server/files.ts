@@ -52,3 +52,13 @@ export async function canSeeMash(userId: string, mashId: string) {
   const mem = await db.query.members.findFirst({ where: and(eq(schema.members.userId, userId), eq(schema.members.projectId, m.projectId), eq(schema.members.status, "ACTIVE")) });
   return mem ? m : null;
 }
+
+// A grant belongs to one project entry. Recheck on every request, including range seeks.
+export async function sharedOriginal(userId: string, entryId: string, mediaId: string) {
+  const { entries: e, media: m, members: p } = schema;
+  const [row] = await db.select({ key: m.originalKey }).from(e)
+    .innerJoin(m, eq(e.mediaId, m.id)).innerJoin(p, eq(p.projectId, e.projectId))
+    .where(and(eq(e.id, entryId), eq(m.id, mediaId), eq(e.shareOriginal, true),
+      eq(p.userId, userId), eq(p.status, "ACTIVE"), eq(m.kind, "video"), eq(m.status, "READY"))).limit(1);
+  return row?.key ?? null;
+}

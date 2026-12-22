@@ -17,3 +17,13 @@ test("native preview never silently drops invalid clips or photos", () => {
   assert.equal(nativeSequence([], "u"), null);
   assert.equal(nativeSequence(Array(366).fill(cut), "u"), null);
 });
+
+test("shared original requests are scoped to the granted entry, even for repeated media", () => {
+  const shared = { ...cut, entryId: "entry_one", shareOriginal: true };
+  const list = nativeSequence([shared, { ...shared, entryId: "two", shareOriginal: false },
+    { ...shared, entryId: "../invalid" }, cut], "viewer");
+  assert.deepEqual(list?.map(c => [c.original, c.sharedEntry]), [
+    [true, "entry_one"], [false, undefined], [false, undefined], [false, undefined]
+  ]);
+  assert.equal(nativeSequence([shared], "u")?.[0].sharedEntry, undefined);
+});

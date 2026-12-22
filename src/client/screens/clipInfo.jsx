@@ -32,6 +32,7 @@ export function ClipInfo({ entry, clip, onClose }) {
   const { db, me, act } = useApp();
   const [info, setInfo] = useState(null);
   const [error, setError] = useState("");
+  const [confirmShare, setConfirmShare] = useState(false);
   const [choice, choose] = useState(null);
   const [pending, setPending] = useState(false);
   const [run, setRun] = useState(null);
@@ -49,6 +50,16 @@ export function ClipInfo({ entry, clip, onClose }) {
     return () => { ignore = true; };
   }, [act, m.id, task?.active, task?.run, revision]);
 
+  async function share(enabled) {
+    if (pending) return;
+    setConfirmShare(false);
+    setPending(true);
+    setError("");
+    try {
+      await act("setOriginalSharing", { entryId: entry.id, mediaId: m.id, enabled }, { quiet: true });
+    } catch (e) { setError(e.message); }
+    finally { setPending(false); }
+  }
   async function submit() {
     if (pending || !choice || task?.active) return;
     setPending(true);
@@ -77,6 +88,18 @@ export function ClipInfo({ entry, clip, onClose }) {
         ["Uploaded", m.createdAt && local(m.createdAt)], ["Uploaded by", S.user(db, m.ownerId)?.name]
       ]} />
       <NativeSequence entries={[entry]} />
+      {m.ownerId === me.id && typeof entry.shareOriginal === "boolean" && (entry.shareOriginal || info?.original) &&
+        <div className="stack gap6">
+          <button className="btn outline sm" disabled={pending}
+            onClick={() => entry.shareOriginal ? share(false) : setConfirmShare(true)}>
+            {entry.shareOriginal ? "Stop sharing original" : "Share original with project"}
+          </button>
+          <span className="small muted">{entry.shareOriginal ?
+            "Active members can access the complete upload. Stopping blocks new requests, but cannot recall saved copies." :
+            "Original sharing is off for this entry. Members can still watch the playback copy."}</span>
+        </div>}
+      {m.ownerId !== me.id && entry.shareOriginal === false &&
+        <span className="small muted">The uploader can enable original playback for this entry in Clip information.</span>}
       <span className="sec">Original video</span>
       <Rows items={[
         ["Filename", info?.fileName], ["Duration", fmtSec(m.duration)], ["Resolution", m.width && m.height ? m.width + " × " + m.height : null],
@@ -114,6 +137,10 @@ export function ClipInfo({ entry, clip, onClose }) {
         </div>}
     </div>
   </Sheet>
+    <Confirm open={confirmShare} title="Share the complete original?" confirm="Share original"
+      onClose={() => setConfirmShare(false)} onConfirm={() => share(true)}
+      body={"Current and future active members of " + (S.project(db, entry.projectId)?.name || "this project") +
+        " can stream and save the full upload, including footage outside the trim, original audio and embedded metadata. This applies only to this entry."} />
     <Confirm open={!!choice} title={options[choice]?.[0] + "?"} confirm="Reprocess" onClose={() => choose(null)} onConfirm={submit}
       body="This applies to one uploaded video in every project that uses it. The original and each project's trim points stay unchanged." />
   </>;

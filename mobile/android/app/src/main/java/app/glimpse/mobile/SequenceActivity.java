@@ -35,6 +35,7 @@ public final class SequenceActivity extends Activity {
     private int index;
     private long position;
     private int generation;
+    private boolean shared;
     private boolean playing = true, failed, ready, started;
     private Uri base;
     private String key;
@@ -79,7 +80,15 @@ public final class SequenceActivity extends Activity {
                 long from = c.getLong("from"), to = c.getLong("to");
                 if (!id.matches("[a-zA-Z0-9_-]+") || from < 0 || to <= from) throw new IllegalArgumentException();
                 original.add(c.getBoolean("original")); muted.add(c.getBoolean("muted"));
-                items.add(new MediaItem.Builder().setMediaId(id).setUri(source(id, original.get(i)))
+                String entry = c.optString("sharedEntry", "");
+                Uri uri = source(id, original.get(i));
+                if (!entry.isEmpty()) {
+                    if (!entry.matches("[a-zA-Z0-9_-]+")) throw new IllegalArgumentException();
+                    shared = true;
+                    uri = base.buildUpon().appendPath("api").appendPath("files").appendPath("entry")
+                        .appendPath(entry).appendPath("source").appendPath(id).appendQueryParameter("k",key).build();
+                }
+                items.add(new MediaItem.Builder().setMediaId(id).setUri(uri)
                     .setClippingConfiguration(new MediaItem.ClippingConfiguration.Builder()
                         .setStartPositionMs(from).setEndPositionMs(to).build()).build());
             }
@@ -144,7 +153,7 @@ public final class SequenceActivity extends Activity {
         if (player!=null) player.setVolume(muted.get(index) ? 0 : 1);
         enable(previous,index>0); enable(next,index+1<items.size());
         enable(play,true); enable(sound,true);
-        export.setVisibility(original.contains(false) ? View.GONE : View.VISIBLE);
+        export.setVisibility(shared || original.contains(false) ? View.GONE : View.VISIBLE);
         export.setText(ready ? "Share silent test" : "Render silent test");
     }
     private final Runnable timeout = () -> fallback();
@@ -227,7 +236,7 @@ public final class SequenceActivity extends Activity {
             } catch (RuntimeException e) { detail.setText("Can’t share this test. Try rendering again."); ready=false; update(); }
             return;
         }
-        if (original.contains(false)) return;
+        if (shared || original.contains(false)) return;
         playing=false; release();
         try {
             File folder=new File(getCacheDir(),"moment-exports");

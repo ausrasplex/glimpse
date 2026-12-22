@@ -9,10 +9,10 @@ export function NativeSequence({ entries }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   if (!app?.media?.previewSequence || db.offline || !entries.length) return null;
-  const cuts = nativeSequence(entries.map(e => ({ ...clipOf(db, e), muted: e.muted })), me.id);
+  const cuts = nativeSequence(entries.map(e => ({ ...clipOf(db, e), entryId: e.id, shareOriginal: e.shareOriginal, muted: e.muted })), me.id);
   if (!cuts) return entries.length === 1 && entries[0].mediaId && clipOf(db, entries[0]).m.kind === "photo" ? null :
     <span className="small muted">Phone preview needs 1–365 ready videos. Continue for the full server render.</span>;
-  const originals = cuts.filter(c => c.original).length;
+  const shared = cuts.some(c => c.sharedEntry);
   async function open() {
     setBusy(true);
     setError("");
@@ -23,8 +23,7 @@ export function NativeSequence({ entries }) {
   return <div className="stack gap6">
     <button className="btn outline sm" disabled={busy} onClick={open}>{busy ? "Opening…" : "Preview on phone · Media3"}</button>
     <span className="small muted" style={{ lineHeight: 1.45 }}>
-      {originals === cuts.length ? "Streams your originals. Silent test export available." :
-        "Uses playback copies for other people’s clips. Preview only."} Uses data. No titles or music.
+      {cuts.some(c => !c.original) ? "Includes playback copies. Preview only." : shared ? "Includes shared originals. Preview only." : "Streams your originals. Silent test export available."} Uses data. No titles or music.
     </span>
     {error && <span role="alert" className="small">{error}</span>}
   </div>;

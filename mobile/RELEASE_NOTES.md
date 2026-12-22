@@ -1,6 +1,6 @@
 ## Glimpse 0.3.0 · Media3 preview
 
-- In Clip information or Review clips, choose **Preview on phone** for 1–365 ready videos. Streams originals where available, which can use significant data. Shared videos and playback fallbacks use server copies. The normal editor remains the default.
+- In Clip information or Review clips, choose **Preview on phone** for 1–365 ready videos. Streams originals where available, which can use significant data. Shared entries use playback copies unless the uploader enables **Share original with project** from Clip information. This grants active members access to the complete original, including footage outside the trim and embedded metadata. Stop sharing to revoke future requests. This requires the updated server with migration 0009. Shared originals are preview-only in the app. The normal editor remains the default.
 - For your own originals, **Render silent test** makes a temporary MP4 on the phone. Keep Glimpse open. Use **Share silent test** to keep a copy. Use the server for photos, music, audio mixing, titles and styled output.
 
 - Tap the info icon on a saved video to see its selection, source details and latest processing result. Admins can check HDR, rebuild playback or regenerate thumbnails for that upload across its projects. Update the server and worker together. Some details need a recent source processing record.

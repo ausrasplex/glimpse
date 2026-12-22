@@ -122,7 +122,7 @@ export async function buildBootstrap(me: User) {
       invitedBy: m.invitedBy, invitedAt: ms(m.invitedAt), joinedAt: ms(m.joinedAt), lastViewed: ms(m.lastViewedAt)
     })),
     media: mediaRows.map((m) => mediaOut({ ...m, derivedSize: m.derivedSize + Number(m.extraBytes) }, m.ownerId === me.id)),
-    entries: entries.map((e) => ({ id: e.id, thumb: thumbs.get(e.id), projectId: e.projectId, mediaId: e.mediaId, authorId: e.authorId, date: e.date, createdAt: ms(e.createdAt), note: e.note, mood: e.mood, muted: e.muted, trim: e.trimStart != null && e.trimEnd != null ? { start: e.trimStart, end: e.trimEnd } : null })),
+    entries: entries.map((e) => ({ id: e.id, thumb: thumbs.get(e.id), projectId: e.projectId, mediaId: e.mediaId, authorId: e.authorId, shareOriginal: e.shareOriginal, date: e.date, createdAt: ms(e.createdAt), note: e.note, mood: e.mood, muted: e.muted, trim: e.trimStart != null && e.trimEnd != null ? { start: e.trimStart, end: e.trimEnd } : null })),
     mashes: mashes.map(mashOut),
     tracks: tracks.map((t) => ({ id: t.id, title: t.title, artist: t.artist, duration: t.duration, bpm: t.bpm, detectedBpm: t.detectedBpm, addedBy: t.addedBy, addedAt: ms(t.addedAt), size: t.size, format: t.format, lufs: t.lufs, status: t.status, peaks: t.peaks ?? null, src: t.playKey || t.key ? `/api/files/track/${t.id}` : null })),
     removalRequests: removalRequests.map((r) => ({ id: r.id, trackId: r.trackId, userId: r.userId, reason: r.reason, status: r.status, at: ms(r.createdAt) })),
