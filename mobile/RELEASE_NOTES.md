@@ -1,2 +1,3 @@
-- Video thumbnails follow the saved trim in each project, including project covers, calendar views and mash selection.
-- Update the Glimpse server and worker first. Existing project thumbnails are generated automatically in the background.
+- Swipe the filmstrip beneath a fixed selection to choose a moment. Use the arrows for 0.1-second adjustments or the slider to jump through longer videos.
+- Tap a quick length, adjust it in tenths or type a custom duration.
+- Includes project-specific thumbnails when connected to a server with the project thumbnail update.
