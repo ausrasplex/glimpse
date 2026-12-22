@@ -1,3 +1,4 @@
+import { TrimStrip } from "./trimStrip.jsx";
 import React from "react";
 import { useApp, live } from "../store.jsx";
 import { resumableUpload, savePending, clearPending, latestPending, uploadState } from "../resumable.js";
@@ -245,54 +246,7 @@ function SourcePicker({ onFile, onPhoto, date }) {
   );
 }
 
-// Filmstrip with a draggable window: grab either end to trim, the middle to slide it.
-const MIN_LEN = 0.5;
 const LENGTHS = [1, 1.5, 2, 2.5];
-function TrimStrip({ frames, grad, n, dur, start, len, maxLen, onChange, headRef }) {
-  const MAX_LEN = maxLen || 10;
-  const ref = useRef(null);
-  const end = start + len;
-  const begin = (mode) => (e) => {
-    e.preventDefault(); e.stopPropagation();
-    const w = ref.current.getBoundingClientRect().width;
-    const x0 = e.clientX, s0 = start, l0 = len;
-    const move = (ev) => {
-      const dt = (ev.clientX - x0) / w * dur;
-      if (mode === "move") onChange({ start: +clamp(s0 + dt, 0, dur - l0).toFixed(1) });
-      else if (mode === "start") { const ns = clamp(s0 + dt, Math.max(0, s0 + l0 - MAX_LEN), s0 + l0 - MIN_LEN); onChange({ start: +ns.toFixed(1), len: +(s0 + l0 - ns).toFixed(1) }); }
-      else onChange({ len: +clamp(l0 + dt, MIN_LEN, Math.min(MAX_LEN, dur - s0)).toFixed(1) });
-    };
-    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
-    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
-  };
-  const key = (mode) => (e) => {
-    const step = e.shiftKey ? 1 : 0.1;
-    const dir = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
-    if (!dir) return; e.preventDefault();
-    if (mode === "start") { const ns = clamp(start + dir, Math.max(0, end - MAX_LEN), end - MIN_LEN); onChange({ start: +ns.toFixed(1), len: +(end - ns).toFixed(1) }); }
-    else onChange({ len: +clamp(len + dir, MIN_LEN, Math.min(MAX_LEN, dur - start)).toFixed(1) });
-  };
-  const cell = dur / n;
-  const handle = (side) => ({ position: "absolute", top: -4, bottom: -4, [side]: -11, width: 22, display: "flex", alignItems: "center", justifyContent: "center", background: "transparent", border: "none", padding: 0, cursor: "ew-resize", touchAction: "none", zIndex: 2 });
-  const grip = <span style={{ width: 12, height: 40, borderRadius: 4, background: "var(--accent)", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 2px 8px rgba(0,0,0,0.45)" }}><span style={{ width: 2, height: 16, borderRadius: 1, background: "var(--accent-ink)", opacity: 0.6 }} /></span>;
-  return (
-    <div ref={ref} style={{ position: "relative", height: 64, margin: "0 11px" }}>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(" + n + ", minmax(0,1fr))", height: 64, borderRadius: 10, overflow: "hidden" }}>
-        {Array.from({ length: n }).map((_, i) => {
-          const t0 = i * cell;
-          const inSel = t0 + cell > start + 0.001 && t0 < end - 0.001;
-          return <button key={i} aria-label={"Jump to " + fmtSec(t0)} onClick={() => onChange({ start: +Math.min(t0, dur - len).toFixed(1) })} style={{ height: 64, border: "none", padding: 0, background: frames[i] || grad, opacity: inSel ? 1 : 0.35 }} />;
-        })}
-      </div>
-      {/* Where playback is along the strip; moved directly by the player, frame by frame. */}
-      <div ref={headRef} aria-hidden="true" style={{ position: "absolute", top: -3, bottom: -3, left: (start / dur * 100) + "%", width: 2, marginLeft: -1, borderRadius: 1, background: "#FFFFFF", boxShadow: "0 0 4px rgba(0,0,0,0.7)", pointerEvents: "none", zIndex: 2 }} />
-      <div onPointerDown={begin("move")} style={{ position: "absolute", top: 0, bottom: 0, left: (start / dur * 100) + "%", width: (len / dur * 100) + "%", border: "3px solid var(--accent)", borderLeftWidth: 0, borderRightWidth: 0, boxSizing: "border-box", cursor: "grab", touchAction: "none" }}>
-        <button role="slider" aria-label="Start" aria-valuemin={0} aria-valuemax={dur} aria-valuenow={+start.toFixed(1)} aria-valuetext={fmtSec(start)} onPointerDown={begin("start")} onKeyDown={key("start")} style={handle("left")}>{grip}</button>
-        <button role="slider" aria-label="End" aria-valuemin={0} aria-valuemax={dur} aria-valuenow={+end.toFixed(1)} aria-valuetext={fmtSec(end)} onPointerDown={begin("end")} onKeyDown={key("end")} style={handle("right")}>{grip}</button>
-      </div>
-    </div>
-  );
-}
 
 export function Trim({ params }) {
   const { db, act, refresh, nav, draft, setDraft, me, toast } = useApp();
@@ -304,6 +258,7 @@ export function Trim({ params }) {
   // The preview has shown its first frame: the filmstrip starts after, so the two don't fight over the phone's decoder.
   const [shown, setShown] = useState(false);
   const head = useRef(null);
+  const [scrubbing, setScrubbing] = useState(false);
   const d = draft || {};
   const media = d.mediaId ? S.media(db, d.mediaId) : null;
   const waiting = d.source === "server" && !(media && media.status === "READY" && d.duration);
@@ -491,7 +446,7 @@ export function Trim({ params }) {
     : { grad: frames[Math.min(n - 1, Math.floor(start / cell))] || d.grad,
         liveId: useLocal ? d.liveId : null, src: unavailable ? null : media?.src, thumb: null };
   // The playhead stays between the trim handles: a frame or two past the end (or before a seek lands) doesn't show.
-  const tick = (t) => { if (head.current && dur > 0) head.current.style.left = clamp(clamp(t, start, end) / dur * 100, 0, 100) + "%"; };
+  const tick = (t) => { if (head.current && dur > 0) head.current.style.left = clamp((t - start) / len * 100, 0, 100) + "%"; };
   // The banner about the filmed day needs room: a smaller preview keeps the trim strip and length buttons on screen.
   const banner = !editing && !replacing && filmedOffer(db, d);
   const box = ORIENT_BOX[d.orient || "portrait"];
@@ -543,7 +498,7 @@ export function Trim({ params }) {
       {!editing && !replacing ? <Steps n={1} of={2} /> : null}
       <div className="scroll">
         <div style={{ display: "flex", justifyContent: "center", padding: "20px 0 0" }}>
-          <ClipView key={isPhoto ? "photo" : (previewUrl || "waiting") + attempt} m={m} start={start} end={end} playing={playing && !unavailable && !fallbackPending} loop onPreviewFailure={isPhoto ? undefined : failPreview} onClock={tick} onShown={() => setShown(true)} muted={editing ? !!editing.muted : !!d.muted} style={{ width: Math.round(box.w * shrink), height: Math.round(box.h * shrink), maxWidth: "calc(100vw - 40px)", borderRadius: 18 }}>
+          <ClipView key={isPhoto ? "photo" : (previewUrl || "waiting") + attempt} m={m} start={start} end={end} playing={playing && !scrubbing && !unavailable && !fallbackPending} loop onPreviewFailure={isPhoto ? undefined : failPreview} onClock={tick} onShown={() => setShown(true)} muted={editing ? !!editing.muted : !!d.muted} style={{ width: Math.round(box.w * shrink), height: Math.round(box.h * shrink), maxWidth: "calc(100vw - 40px)", borderRadius: 18 }}>
             <div style={{ position: "absolute", inset: 0, background: "linear-gradient(to top, rgba(0,0,0,0.55), transparent 45%)", pointerEvents: "none" }} />
             {shrink === 1 ? <span className="hrow gap6" style={{ position: "absolute", top: 12, left: 12, padding: "3px 9px", borderRadius: 12, background: "rgba(0,0,0,0.5)", fontSize: 11, fontWeight: 600 }}><Icon name={isPhoto ? "image" : "repeat"} size={11} />{isPhoto ? "Photo · plays as a clip" : unavailable || fallbackPending ? "Still preview" : "Looping selection"}</span> : null}
             {!editing && !replacing && !isPhoto ? <button className="iconbtn" aria-label={d.muted ? "Unmute this clip" : "Mute this clip"} aria-pressed={!!d.muted} onClick={() => { haptic("tap"); setDraft((cur) => Object.assign({}, cur, { muted: !cur.muted })); }} style={{ position: "absolute", top: 8, right: 8, width: 34, height: 34, background: "rgba(0,0,0,0.5)", border: "none", zIndex: 1 }}><Icon name={d.muted ? "mute" : "volume"} size={16} color={d.muted ? "var(--accent)" : "#F2EFE9"} /></button> : null}
@@ -584,13 +539,10 @@ export function Trim({ params }) {
           </div>
         ) : (
           <div className="pad" style={{ paddingTop: 22 }}>
-            <div className="hrow between" style={{ alignItems: "baseline", marginBottom: 10 }}><span className="sec">Drag the ends to trim</span><span className="small muted num">{fmtSec(start)} – {fmtSec(end)} · of {fmtSec(dur)}</span></div>
-            <TrimStrip frames={frames} grad={d.grad} n={n} dur={dur} start={start} len={len} maxLen={clipMaxOf(db.server.clipLimit)} headRef={head} onChange={(o) => setDraft((cur) => Object.assign({}, cur, o))} />
-            <div className="stack gap8" style={{ marginTop: 16 }}>
-              <div className="hrow between" style={{ alignItems: "baseline" }}><span className="sec">Quick length</span><span className="small faint">Keeps your start, moves the end</span></div>
-              <Opts value={LENGTHS.indexOf(+len.toFixed(1)) >= 0 ? +len.toFixed(1) : null} onChange={(l) => set({ len: Math.min(l, dur), start: Math.min(start, Math.max(0, dur - l)) })} options={LENGTHS.map((l) => ({ id: l, label: l + "s", disabled: l > dur }))} />
-            </div>
-            <span className="small faint" style={{ display: "block", marginTop: 10, lineHeight: 1.4 }}>Drag the start handle to your moment, tap a length, then fine-tune either end if you like. Drag the middle to move the whole selection.</span>
+            <TrimStrip frames={frames} grad={d.grad} dur={dur} start={start} len={len}
+              url={useLocal ? previewUrl : null} shown={shown} onScrub={setScrubbing}
+              maxLen={clipMaxOf(db.server.clipLimit)} headRef={head}
+              onChange={o => setDraft(cur => cur && { ...cur, ...o })} />
             {d.still && !editing ? <button className="btn outline sm" style={{ marginTop: 14 }} onClick={useStill}>Use the still photo instead</button> : null}
           </div>
         )}
