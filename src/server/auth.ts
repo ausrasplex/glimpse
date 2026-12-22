@@ -103,8 +103,8 @@ export async function inviteInfo(t: string) {
     if (p) {
       const [{ n: members }] = await db.select({ n: sql<number>`count(*)::int` }).from(schema.members).where(and(eq(schema.members.projectId, p.id), eq(schema.members.status, "ACTIVE")));
       const [{ n: clips }] = await db.select({ n: sql<number>`count(*)::int` }).from(schema.entries).where(eq(schema.entries.projectId, p.id));
-      const last = await db.select({ mediaId: schema.entries.mediaId }).from(schema.entries).where(eq(schema.entries.projectId, p.id)).orderBy(sql`${schema.entries.createdAt} desc`).limit(5);
-      project = { name: p.name, members, clips, strip: last.reverse().map((e) => `/api/files/media/${e.mediaId}/poster?invite=${encodeURIComponent(t)}`) };
+      const last = await db.select({ id: schema.entries.id }).from(schema.entries).where(eq(schema.entries.projectId, p.id)).orderBy(sql`${schema.entries.createdAt} desc`).limit(5);
+      project = { name: p.name, members, clips, strip: last.reverse().map((e) => `/api/files/entry/${encodeURIComponent(e.id)}/poster?invite=${encodeURIComponent(t)}`) };
     }
   }
   return {

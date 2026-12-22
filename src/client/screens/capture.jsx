@@ -598,8 +598,8 @@ export function Trim({ params }) {
           {isPhoto ? null : editing && !othersClip ? (
             <div className="stack gap8" style={{ marginTop: 6 }}>
               <span className="sec">Apply to</span>
-              <Choice active={scope === "project"} onClick={() => setScope("project")} title={"Only " + S.project(db, editing.projectId).name} desc="Other projects keep the clip's own trim" />
-              <Choice active={scope === "all"} onClick={() => setScope("all")} title="Everywhere this clip is used" desc="Changes the clip's own trim" />
+              <Choice active={scope === "project"} onClick={() => setScope("project")} title={"Only " + S.project(db, editing.projectId).name} desc="Other projects keep their trims and thumbnails" />
+              <Choice active={scope === "all"} onClick={() => setScope("all")} title="Everywhere this clip is used" desc="Reset the trim and thumbnail in every project" />
             </div>
           ) : editing ? <span className="small faint" style={{ lineHeight: 1.4 }}>As the project owner you can trim {S.firstName(S.user(db, editing.authorId))}'s clip for this project only. Their original isn't touched.</span>
             : <span className="small faint" style={{ lineHeight: 1.4 }}>This is the section used in every project unless a project overrides it.</span>}

@@ -241,7 +241,7 @@ export function ProjectPage({ params }) {
             {!shown.length ? <div className="small faint" style={{ padding: 22, borderRadius: 14, border: "1.5px dashed var(--line-strong)", textAlign: "center" }}>No clips yet. Tap + to add the first one.</div> : null}
             <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0,1fr))", gap: 3, borderRadius: 12, overflow: "hidden" }}>
               {shown.slice(0, limit).map((e) => {
-                const md = S.media(db, e.mediaId); const au = S.user(db, e.authorId);
+                const md = S.entryMedia(db, e); const au = S.user(db, e.authorId);
                 return (
                   <button key={e.id} onClick={() => setClip(e.id)} aria-label={"Clip by " + S.firstName(au) + " on " + fullDay(e.date)} style={{ position: "relative", aspectRatio: "1", border: "none", padding: 0, background: md ? (md.thumb ? "url(" + md.thumb + ") center/cover" : md.grad) : "#222" }}>
                     <span style={{ position: "absolute", top: 6, left: 7, fontSize: 10.5, fontWeight: 700, textShadow: "0 1px 3px rgba(0,0,0,0.6)" }}>{monthDay(e.date)}</span>
@@ -259,7 +259,7 @@ export function ProjectPage({ params }) {
               const first = S.entry(db, ms.entryIds[0]);
               return (
                 <button key={ms.id} onClick={() => nav.go("player", { mashId: ms.id })} className="hrow gap12" style={{ padding: 10, borderRadius: 14, background: "var(--surface)", border: "1px solid var(--line)", color: "inherit", textAlign: "left" }}>
-                  <Thumb m={first ? S.media(db, first.mediaId) : null} style={{ width: 40, height: 56, borderRadius: 7 }}><PlayBadge size={22} /></Thumb>
+                  <Thumb m={first ? S.entryMedia(db, first) : null} style={{ width: 40, height: 56, borderRadius: 7 }}><PlayBadge size={22} /></Thumb>
                   <span className="stack gap2" style={{ flex: 1, minWidth: 0 }}>
                     <span className="ellipsis" style={{ fontSize: 13.5, fontWeight: 700 }}>{ms.title}</span>
                     <span className="small muted">by {by.id === me.id ? "You" : S.firstName(by)} · {fmtDur(S.mashLength(db, ms))} · {ms.shape[0].toUpperCase() + ms.shape.slice(1)}</span>
@@ -372,7 +372,7 @@ export function ProjectEdit({ params }) {
           </div>
           {coverMode === "pick" ? (
             <div className="grid4">
-              {clips.map((e) => { const md = S.media(db, e.mediaId); const on = cover === md.id; return <button key={e.id} onClick={() => setCover(md.id)} aria-pressed={on} aria-label={"Use clip from " + fullDay(e.date) + " as cover"} style={{ aspectRatio: "1", borderRadius: 10, background: md.thumb ? "url(" + md.thumb + ") center/cover" : md.grad, border: "2.5px solid " + (on ? "var(--accent)" : "transparent"), padding: 0 }} />; })}
+              {clips.map((e) => { const md = S.entryMedia(db, e); const on = cover === md.id; return <button key={e.id} onClick={() => setCover(md.id)} aria-pressed={on} aria-label={"Use clip from " + fullDay(e.date) + " as cover"} style={{ aspectRatio: "1", borderRadius: 10, background: md.thumb ? "url(" + md.thumb + ") center/cover" : md.grad, border: "2.5px solid " + (on ? "var(--accent)" : "transparent"), padding: 0 }} />; })}
             </div>
           ) : null}
         </div>

@@ -1,2 +1,2 @@
-- Pick the moment switches to the server video if the local preview fails or stops showing frames.
-- Keep the same trim and mute settings while waiting for the server copy. Retry preview without starting a new upload.
+- Video thumbnails follow the saved trim in each project, including project covers, calendar views and mash selection.
+- Update the Glimpse server and worker first. Existing project thumbnails are generated automatically in the background.

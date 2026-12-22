@@ -1,3 +1,5 @@
+import { getTableColumns } from "drizzle-orm";
+import { projectThumbs, posterBytes } from "./posters";
 // Everything one signed-in person is allowed to see, in the shape the app's screens use.
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { db, schema } from "./db";
@@ -73,7 +75,8 @@ export async function buildBootstrap(me: User) {
     inviteCounts[pid] = { members: n, clips: c };
   }
   const mediaIds = [...new Set(entries.map((e) => e.mediaId))];
-  const mediaRows = await db.select().from(schema.media).where(mediaIds.length ? or(eq(schema.media.ownerId, me.id), inArray(schema.media.id, mediaIds)) : eq(schema.media.ownerId, me.id));
+  const thumbs = await projectThumbs(activeIds);
+  const mediaRows = await db.select({ ...getTableColumns(schema.media), extraBytes: posterBytes }).from(schema.media).where(mediaIds.length ? or(eq(schema.media.ownerId, me.id), inArray(schema.media.id, mediaIds)) : eq(schema.media.ownerId, me.id));
 
   // An invite sent by email is shown by the email typed, never as the account behind it,
   // so an owner can't tell whether that address already has an account here.
@@ -118,8 +121,8 @@ export async function buildBootstrap(me: User) {
       categoryId: m.userId === me.id ? m.categoryId : null, pinned: m.userId === me.id ? m.pinned : false, archived: m.userId === me.id ? m.archived : false,
       invitedBy: m.invitedBy, invitedAt: ms(m.invitedAt), joinedAt: ms(m.joinedAt), lastViewed: ms(m.lastViewedAt)
     })),
-    media: mediaRows.map((m) => mediaOut(m, m.ownerId === me.id)),
-    entries: entries.map((e) => ({ id: e.id, projectId: e.projectId, mediaId: e.mediaId, authorId: e.authorId, date: e.date, createdAt: ms(e.createdAt), note: e.note, mood: e.mood, muted: e.muted, trim: e.trimStart != null && e.trimEnd != null ? { start: e.trimStart, end: e.trimEnd } : null })),
+    media: mediaRows.map((m) => mediaOut({ ...m, derivedSize: m.derivedSize + Number(m.extraBytes) }, m.ownerId === me.id)),
+    entries: entries.map((e) => ({ id: e.id, thumb: thumbs.get(e.id), projectId: e.projectId, mediaId: e.mediaId, authorId: e.authorId, date: e.date, createdAt: ms(e.createdAt), note: e.note, mood: e.mood, muted: e.muted, trim: e.trimStart != null && e.trimEnd != null ? { start: e.trimStart, end: e.trimEnd } : null })),
     mashes: mashes.map(mashOut),
     tracks: tracks.map((t) => ({ id: t.id, title: t.title, artist: t.artist, duration: t.duration, bpm: t.bpm, detectedBpm: t.detectedBpm, addedBy: t.addedBy, addedAt: ms(t.addedAt), size: t.size, format: t.format, lufs: t.lufs, status: t.status, peaks: t.peaks ?? null, src: t.playKey || t.key ? `/api/files/track/${t.id}` : null })),
     removalRequests: removalRequests.map((r) => ({ id: r.id, trackId: r.trackId, userId: r.userId, reason: r.reason, status: r.status, at: ms(r.createdAt) })),
@@ -161,7 +164,7 @@ async function adminData(meId: string) {
   const { redis } = await import("./queue");
   const { statfs } = await import("node:fs/promises");
   const { env } = await import("./env");
-  const media = await db.select({ ownerId: schema.media.ownerId, s: sql<string>`sum(${schema.media.size} + ${schema.media.derivedSize})` }).from(schema.media).groupBy(schema.media.ownerId);
+  const media = await db.select({ ownerId: schema.media.ownerId, s: sql<string>`sum(${schema.media.size} + ${schema.media.derivedSize} + ${posterBytes})` }).from(schema.media).groupBy(schema.media.ownerId);
   const mashes = await db.select({ ownerId: schema.mashes.ownerId, s: sql<string>`sum(${schema.mashes.size})` }).from(schema.mashes).groupBy(schema.mashes.ownerId);
   const tracks = await db.select({ addedBy: schema.tracks.addedBy, s: sql<string>`sum(${schema.tracks.size})` }).from(schema.tracks).groupBy(schema.tracks.addedBy);
   const usage: Record<string, { clips: number; mashes: number; music: number; total: number }> = {};

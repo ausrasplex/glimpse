@@ -172,6 +172,7 @@ export const restoreEntry: Action = async ({ db, user }, a) => {
     id: str(r.id, 60) || id("e_"), projectId, mediaId, authorId, date: r.date as string, note: str(r.note, 500), mood: str(r.mood, 40) || null,
     trimStart: typeof r.trimStart === "number" ? r.trimStart : null, trimEnd: typeof r.trimEnd === "number" ? r.trimEnd : null, muted: r.muted === true, createdAt: new Date(Number(r.createdAt) || Date.now())
   }).onConflictDoNothing();
+  if (m!.kind === "video") await enqueue.makePoster(mediaId).catch(() => undefined);
 };
 
 // Delete your own clip everywhere it's used.
@@ -199,6 +200,7 @@ export const setEntryProjects: Action = async ({ db, user }, a) => {
       await checkMilestones(tx, pid, before[pid], user.tz);
     }
   });
+  await enqueue.makePoster(e!.mediaId).catch(() => undefined);
 };
 
 export const markViewed: Action = async ({ db, user }, a) => {
@@ -228,4 +230,3 @@ export const immichImport: Action = async ({ db, user, settings }, a) => {
   await enqueue.importImmich(mid, user.id, assetId);
   return { mediaId: mid };
 };
-

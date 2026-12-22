@@ -133,8 +133,10 @@ Admins can open **Settings › Rendering › Media maintenance** to run one task
 
 - **Reprocess HDR videos** checks the original of each ready video and rebuilds playback, posters and filmstrips for HLG and PQ footage. Use this after a tone mapping update. Checking originals on S3 can involve substantial downloads.
 - **Reprocess all videos** rebuilds the same files for every ready video using the current playback settings.
-- **Regenerate thumbnails** uses existing playback copies to refresh video posters and filmstrips without encoding the video again.
+- **Regenerate thumbnails** uses existing playback copies to refresh video posters and filmstrips without encoding the video again. Each project entry gets its own thumbnail at the first frame of its saved trim.
 - **Retry failed items** tries failed videos and photos with saved originals. Uploads without a saved source need to be uploaded again.
+
+Choose **Only [project name]** when adjusting a trim to update the thumbnail in that project alone. **Everywhere this clip is used** resets all project overrides. The playback copy and full-length filmstrip remain shared. Entry thumbnails count towards the media owner's storage. Existing entries are filled in automatically at low priority when the updated worker starts. Update the server and worker together and use the updated web or Android client to display project thumbnails. Older clients still use the default media poster.
 
 Progress counts items checked, including skipped and failed items. New uploads take priority between items. Cancelling lets the current item finish and keeps completed changes. Check the worker log for failures. Existing playback stays available during a rebuild. Original files, trims, dates, project entries and previously rendered mashes are unchanged. Render a new mash to apply updated colours to an export.
 

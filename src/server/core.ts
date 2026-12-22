@@ -1,3 +1,4 @@
+import { posterBytes } from "./posters";
 // Shared server-side helpers: notifications, milestones, new-user basics, access checks.
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, schema } from "./db";
@@ -113,7 +114,7 @@ export async function checkMilestones(tx: Tx, projectId: string, before: { count
 
 // Bytes a person uses: originals + derived copies they own, their ready mashes, music they added.
 export async function usageBytes(tx: Tx, userId: string) {
-  const [m] = await tx.select({ s: sql<string>`coalesce(sum(${schema.media.size} + ${schema.media.derivedSize}),0)` }).from(schema.media).where(eq(schema.media.ownerId, userId));
+  const [m] = await tx.select({ s: sql<string>`coalesce(sum(${schema.media.size} + ${schema.media.derivedSize} + ${posterBytes}),0)` }).from(schema.media).where(eq(schema.media.ownerId, userId));
   const [ms] = await tx.select({ s: sql<string>`coalesce(sum(${schema.mashes.size}),0)` }).from(schema.mashes).where(eq(schema.mashes.ownerId, userId));
   const [t] = await tx.select({ s: sql<string>`coalesce(sum(${schema.tracks.size}),0)` }).from(schema.tracks).where(eq(schema.tracks.addedBy, userId));
   const clips = Number(m.s), mashes = Number(ms.s), music = Number(t.s);
