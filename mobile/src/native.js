@@ -143,6 +143,10 @@ const g = {
     thumbs: (items, size) => Media.thumbnails({ items: items.map((i) => ({ id: i.id, uri: i.uri, kind: i.kind })), size: size || 256 })
       .then((r) => { const out = {}; Object.keys(r.paths).forEach((k) => { out[k] = Capacitor.convertFileSrc(r.paths[k]); }); return out; }),
     record: () => Media.record().then((r) => (r.cancelled ? null : phoneFile(r))),
+    chooseQueueFolder: () => Media.chooseQueueFolder(),
+    pruneQueue: keep => Media.pruneQueue({ keep }),
+    pinClip: (uri, size, tree) => Media.pinClip({ uri, size, tree }),
+    releaseClip: name => Media.releaseClip({ name }),
     editMoment: (uri, maximum, start = -1, length = 10, muted = false) => Media.editMoment({ uri, maximum, start, length, muted }),
     frames: (uri, times, width, exact = false) => Media.frames({ uri, times, width, exact }).then((r) => r.frames)
   },
@@ -152,22 +156,25 @@ const g = {
   // Uploads a phone file natively, so it keeps going in the background. Same shape as resumableUpload().
   upload(file, type, cb, resume) {
     cb = cb || {};
+    const server = this.server, token = this.token;
     let s = resume || null, cancelled = false;
     const call = async (path, opts) => {
-      const r = await fetch(this.server + path, Object.assign({}, opts, { headers: Object.assign({}, this.headers(), (opts || {}).headers || {}) }));
+      if (server !== this.server || token !== this.token) throw new Error("Session changed.");
+      const r = await fetch(server + path, Object.assign({}, opts, { signal: AbortSignal.timeout(45000), headers: Object.assign({}, this.headers(), (opts || {}).headers || {}) }));
       const b = await r.json().catch(() => null);
       if (!r.ok) { const e = new Error((b && b.error) || "Upload failed (" + r.status + ")"); e.status = r.status; throw e; }
       return b;
     };
     const promise = (async () => {
       if (!s) s = await call("/api/upload/media/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: file.name || "upload", type, size: file.size }) });
-      if (cb.onStart) cb.onStart({ uploadId: s.uploadId, mediaId: s.mediaId });
+      if (cb.onStart) cb.onStart({ uploadId: s.uploadId, mediaId: s.mediaId, chunk: s.chunk });
       let at = 0;
       if (resume) { const st = await call("/api/upload/media/session/" + encodeURIComponent(s.uploadId)); if (st.done) return st.mediaId; at = st.received; }
+      if (server !== this.server || token !== this.token) throw new Error("Session changed.");
       if (cancelled) throw new Error("Upload cancelled.");
       return await new Promise((resolve, reject) => {
         watching[s.uploadId] = { cb, resolve, reject };
-        Uploads.start({ uploadId: s.uploadId, uri: file.uri, size: file.size, offset: at, chunk: s.chunk || 5 * 1024 * 1024, server: this.server, token: this.token, name: file.name || "clip" })
+        Uploads.start({ uploadId: s.uploadId, uri: file.uri, size: file.size, offset: at, chunk: s.chunk || 5 * 1024 * 1024, server, token, name: file.name || "clip" })
           .catch((e) => { delete watching[s.uploadId]; reject(e); });
         askNotificationsOnce();
       });

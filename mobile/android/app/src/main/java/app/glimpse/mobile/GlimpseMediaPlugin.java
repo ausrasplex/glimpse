@@ -480,4 +480,57 @@ public class GlimpseMediaPlugin extends Plugin {
         }
         call.resolve(out);
     }
+
+    @PluginMethod
+    public void chooseQueueFolder(PluginCall call) {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            .putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        startActivityForResult(call, picker, "queueFolderResult");
+    }
+
+    @ActivityCallback
+    private void queueFolderResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        Intent data = result.getData();
+        if (result.getResultCode() != Activity.RESULT_OK || data == null || data.getData() == null) {
+            call.resolve();
+            return;
+        }
+        work.execute(() -> {
+            try { call.resolve(new QueueStorage(getContext()).select(data.getData())); }
+            catch (Exception e) { call.reject("Choose a writable local folder on the phone, SD card or USB drive."); }
+        });
+    }
+
+    @PluginMethod
+    public void pinClip(PluginCall call) {
+        work.execute(() -> {
+            try {
+                call.resolve(new QueueStorage(getContext()).pin(Uri.parse(call.getString("uri", "")),
+                    call.getData().optLong("size", 0), call.getString("tree", "")));
+            } catch (Exception error) {
+                call.reject("Couldn’t keep a temporary copy. Check free space, video access and the selected drive, or wait for upload to finish.");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void releaseClip(PluginCall call) {
+        work.execute(() -> {
+            try { new QueueStorage(getContext()).release(call.getString("name", "")); call.resolve(); }
+            catch (Exception e) { call.reject("Reconnect the drive to clean up the temporary copy."); }
+        });
+    }
+
+    @PluginMethod
+    public void pruneQueue(PluginCall call) {
+        JSONArray keep = call.getArray("keep");
+        if (keep == null) { call.reject("Missing queue"); return; }
+        work.execute(() -> {
+            new QueueStorage(getContext()).prune(keep);
+            call.resolve();
+        });
+    }
 }

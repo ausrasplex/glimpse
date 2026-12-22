@@ -2,6 +2,7 @@
 import React from "react";
 import { GRADS, todayKey } from "./util.js";
 import * as S from "./sel.js";
+import { watchQueue } from "./outbox.js";
 import { updatePending } from "./resumable.js";
 import { app, apiUrl, apiHeaders, fromServer } from "./platform.js";
 
@@ -180,6 +181,14 @@ export function AppProvider({ initial, children }) {
   }, [draft]);
 
   const meUser = db ? S.me(db) : null;
+  const [outbox, setOutbox] = useState([]);
+  const queue = useRef(null);
+  useEffect(() => {
+    setOutbox([]);
+    if (!app?.native || !meUser || !app.token) return;
+    queue.current = watchQueue(app, meUser.id, api, refresh, setOutbox);
+    return () => { queue.current.stop(); queue.current = null; };
+  }, [meUser?.id, app?.server, app?.token, refresh]);
   const accent = meUser ? S.prefs(db, meUser.id).accent : "#E8A33D";
   // The app: keep the phone's reminder notifications in step with the reminders (and whether today's glimpse is in).
   if (app && app.reminders) app.syncReminders = () => {
@@ -209,7 +218,7 @@ export function AppProvider({ initial, children }) {
     if (meUser && nav.current.name !== "home") { nav.reset("home"); return true; }
     return false;
   };
-  const value = { db, setDb, refresh, act, local, actSoon, nav, toast, toastState, setToast, me: meUser, draft, setDraft, mashDraft, setMashDraft, accent };
+  const value = { outbox, retrySync: (id, discard) => queue.current?.retry(id, discard), db, setDb, refresh, act, local, actSoon, nav, toast, toastState, setToast, me: meUser, draft, setDraft, mashDraft, setMashDraft, accent };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

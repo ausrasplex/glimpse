@@ -6,4 +6,6 @@
 - For new camera and gallery videos, turn on **Upload selected clip only** before choosing **Next**. Confirm the export and keep Glimpse open until Note & mood appears. Glimpse uploads the short MP4. Muting removes audio from that export.
 - In this mode the original stays on your phone. Future edits are limited to the uploaded clip. Cancelled or failed exports do not start an upload. To upload the original instead, turn off clip-only mode.
 
-This preview still requires a connection for saving.
+- Save phone videos while disconnected in an already signed-in session. Home shows queued entries. Reopen Glimpse when connected to resume unfinished work. Opening the app from scratch still requires a connection.
+- Pending videos use internal storage by default. Choose a writable local folder under Profile → Temporary upload storage to use an SD card or USB drive. Temporary files in a shared folder are visible outside Glimpse. Keep the drive connected until upload and cleanup finish.
+- The app keeps a temporary copy while upload is pending, then removes it when the server confirms receipt. Gallery originals are untouched. Removal from a disconnected drive may be delayed until a later app start with the drive attached.

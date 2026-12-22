@@ -47,6 +47,18 @@ export const saveCapture: Action = async ({ db, user, settings }, a) => {
   const muted = bool(a.muted);
   let kind = "";
   await db.transaction(async (tx) => {
+    // The phone may replay a confirmed save if it lost the HTTP response.
+    // Serialize by upload before checking, so concurrent retries cannot both insert.
+    if (a.queued === true) {
+      await tx.select({ id: schema.media.id }).from(schema.media)
+        .where(and(eq(schema.media.id, mediaId), eq(schema.media.ownerId, user.id))).for("update");
+      const existing = await tx.select({ projectId: schema.entries.projectId }).from(schema.entries)
+        .where(and(eq(schema.entries.mediaId, mediaId), eq(schema.entries.authorId, user.id)));
+      if (existing.length) {
+        if (projectIds.every(pid => existing.some(row => row.projectId === pid))) return;
+        fail(409, "This upload is already saved to different projects.");
+      }
+    }
     const m = await myMedia(tx, mediaId, user.id);
     kind = m.kind;
     if (m.status === "FAILED") fail(400, "That file couldn't be processed, so it can't be saved. Choose another one.");

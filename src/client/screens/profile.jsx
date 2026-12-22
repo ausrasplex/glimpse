@@ -2,6 +2,7 @@ import React from "react";
 import { useApp, post, api } from "../store.jsx";
 import { app, apiUrl, apiHeaders, signedOut } from "../platform.js";
 import { Icon } from "../icons.jsx";
+import { storageChoice } from "../outbox.js";
 import { AppUpdates, ReminderPermission } from "./appupdate.jsx";
 import { Screen, TopBar, Sheet, Avatar, Toggle, ToggleRow, Swatches, Confirm, TimezonePicker, detectedZone, PassInput, Strength, Opts, Choice, useDragList, move } from "../ui.jsx";
 import * as S from "../sel.js";
@@ -89,6 +90,31 @@ function Field({ id, label, value, onCommit, type, validate }) {
 }
 
 const SSO_LINK_ERRORS = { linked_elsewhere: "That SSO account is already linked to someone else on this server.", email_unverified: "Your identity provider didn't confirm your email address.", sso_off: "Single sign-on is turned off.", failed: "Linking didn't work. Try again." };
+function UploadStorage() {
+  const { toast } = useApp();
+  const [folder, setFolder] = useState(storageChoice);
+  const choose = async () => {
+    try {
+      const selected = await app.media.chooseQueueFolder();
+      if (!selected?.tree) return;
+      localStorage.setItem("glimpse.uploadFolder", JSON.stringify(selected));
+      setFolder(selected);
+    } catch (e) { toast(e.message || "Couldn’t use that folder.", null, "warn"); }
+  };
+  return (
+    <div className="stack gap10">
+      <span className="sec">Temporary upload storage</span>
+      <div className="card stack gap10" style={{ padding: 16 }}>
+        <strong className="ellipsis">{folder?.label || "Internal storage"}</strong>
+        <span className="small muted">New queued videos stay here until uploaded. Existing uploads keep their location. Your gallery originals stay untouched.</span>
+        <span className="small muted">For SD or USB, choose a dedicated folder. Copies there are visible outside Glimpse. Leave the drive connected until sync finishes.</span>
+        <button className="btn outline sm" onClick={choose}>Choose folder</button>
+        {folder && <button className="chipbtn" onClick={() => { localStorage.removeItem("glimpse.uploadFolder"); setFolder(null); }}>Use internal storage</button>}
+      </div>
+    </div>
+  );
+}
+
 export function Profile({ params }) {
   const [unlink, setUnlink] = useState(false);
   useEffect(() => {
@@ -229,6 +255,7 @@ export function Profile({ params }) {
           </div>
         </div>
 
+        {app?.media?.chooseQueueFolder ? <UploadStorage /> : null}
         {app ? <AppUpdates /> : null}
         <div className="sec" style={{ marginTop: 30, marginBottom: 10 }}>Session</div>
         {app ? (

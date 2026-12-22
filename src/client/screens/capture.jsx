@@ -5,7 +5,8 @@ import { useApp, live } from "../store.jsx";
 import { resumableUpload, savePending, clearPending, latestPending, uploadState } from "../resumable.js";
 import { kindOfFile, ACCEPT, clipMaxOf } from "../../shared/media";
 import { filmedDay } from "../filmed.js";
-import { phone, localUrl, haptic } from "../platform.js";
+import { queueCapture } from "../outbox.js";
+import { app, phone, localUrl, haptic } from "../platform.js";
 import { PhoneGallery } from "./gallery.jsx";
 import { Icon } from "../icons.jsx";
 import { Screen, TopBar, Steps, ClipView, Thumb, DateSheet, Swatches, Opts, Choice, Redirect } from "../ui.jsx";
@@ -68,7 +69,9 @@ function startUpload(key, file, type, setDraft, resume) {
   const mine = (o) => setDraft((cur) => (cur && cur.liveId === key ? Object.assign({}, cur, o) : cur));
   const up = resumableUpload(file, type, {
     onStart: (st) => {
+      job.session = st;
       job.uploadId = st.uploadId;
+      if (job.queued) { job.onSession?.(st); return; }
       mine({ uploadId: st.uploadId });
       if (!resume) savePending({ uploadId: st.uploadId, mediaId: st.mediaId, file, type, draft: null });
     },
@@ -681,18 +684,26 @@ export function NoteMood() {
     if (saving) return;
     const r = resolveMood(db, me.id, mood, custom, customColor);
     setSaving(true);
+    const args = { start: d.start, len: d.len, motion: d.motion || null, muted: d.kind !== "photo" && !!d.muted,
+      projectIds: d.projectIds, date: d.date || todayKey(), note, mood: r.mood, newMoodColor: r.newColor || null };
+    const job = uploads[d.liveId];
+    const queued = !!(app?.native && job?.file?.uri && d.kind === "video");
     let mid = d.mediaId;
     try {
-      if (!mid) {
-        const job = uploads[d.liveId];
+      if (queued) {
+        await queueCapture(app, me.id, d, job, args);
+        if (job.uploadId) clearPending(job.uploadId);
+        delete uploads[d.liveId];
+        delete live.video[d.liveId];
+      } else if (!mid) {
         if (!job) throw new Error("The upload was lost. Choose the video again.");
         mid = await job.promise;
       }
-      await act("saveCapture", { mediaId: mid, start: d.start, len: d.len, motion: d.motion || null, muted: d.kind !== "photo" && !!d.muted, projectIds: d.projectIds, date: d.date || todayKey(), note, mood: r.mood, newMoodColor: r.newColor || null });
+      if (!queued) await act("saveCapture", { ...args, mediaId: mid });
     } catch (e) { setSaving(false); if (!e.status) toast(e.message, null, "warn"); return; }
     if (d.uploadId) clearPending(d.uploadId);
     haptic("success");
-    toast("Saved to " + names[0].name + (names.length > 1 ? " + " + (names.length - 1) + " more" : "") + (d.date !== todayKey() ? " · " + relDay(d.date) : ""));
+    toast(queued ? "Queued · Track sync on Home" : "Saved to " + names[0].name + (names.length > 1 ? " + " + (names.length - 1) + " more" : "") + (d.date !== todayKey() ? " · " + relDay(d.date) : ""));
     const back = d.returnTo;
     setDraft(null);
     if (back) nav.backTo(back); else nav.reset("home");
@@ -728,8 +739,10 @@ export function NoteMood() {
         <div style={{ height: 8 }} />
       </div>
       <div className="stack gap8" style={{ padding: "12px 20px calc(22px + env(safe-area-inset-bottom, 0px))", flexShrink: 0 }}>
-        <button className="btn" disabled={saving} onClick={save}><Icon name="check" size={16} stroke={2.8} />{saving ? (d.mediaId || d.uploadPct == null ? "Saving…" : "Finishing upload · " + Math.round((d.uploadPct || 0) * 100) + "%") : "Save entry"}</button>
-        <span className="small faint" style={{ textAlign: "center" }}>Uploads in the background. You can leave this screen.</span>
+        <button className="btn" disabled={saving} onClick={save}><Icon name="check" size={16} stroke={2.8} />{saving ? (app?.native && uploads[d.liveId]?.file?.uri && !d.mediaId ? "Keeping a temporary copy…" : d.mediaId || d.uploadPct == null ? "Saving…" : "Finishing upload · " + Math.round((d.uploadPct || 0) * 100) + "%") : "Save entry"}</button>
+        <span className="small faint" style={{ textAlign: "center" }}>{app?.native && uploads[d.liveId]?.file?.uri && d.kind === "video"
+          ? "Pending videos use temporary storage until uploaded."
+          : "Uploads in the background. You can leave this screen."}</span>
       </div>
       <DateSheet open={dateOpen} onClose={() => setDateOpen(false)} value={date} onPick={(k) => setDraft(Object.assign({}, d, { date: k, note, mood }))} note="Filming something you missed? File it on the day it happened." />
     </Screen>

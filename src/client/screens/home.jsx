@@ -211,6 +211,29 @@ function OnThisDay({ groups }) {
   );
 }
 
+function UploadQueue() {
+  const { outbox, retrySync, db } = useApp();
+  if (!outbox?.length) return null;
+  return (
+    <div className="stack gap10" style={{ background: "var(--surface)", borderRadius: 16, padding: 14, marginBottom: 16 }}>
+      <span className="sec">Waiting to sync · {outbox.length}</span>
+      {outbox.map(item => (
+        <div key={item.id} className="stack gap6">
+          <strong>{S.project(db, item.args.projectIds[0])?.name || "Project"} · {item.args.date}</strong>
+          <span className="small muted">{item.file.name} · {item.args.len}s</span>
+          <span className="small">{item.busy ? "Syncing…" : item.error || "Waiting for connection"}</span>
+          {!item.busy && <div className="hrow gap8">
+            <button className="chipbtn" onClick={() => retrySync(item.id)}>Retry</button>
+            <button className="chipbtn" onClick={() => {
+              if (window.confirm("Remove this entry from the queue? Unsynced details and the queued clip will be lost. Your gallery original stays on your phone.")) retrySync(item.id, true);
+            }}>Remove</button>
+          </div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function Home() {
   const { db, nav, me } = useApp();
   useResumeOffer();
@@ -238,6 +261,7 @@ export function Home() {
       </div>
       <UpdateBanner onOpen={() => nav.go("profile")} />
       <div className="scroll pad">
+        <UploadQueue />
         {invites.map((m) => {
           const p = S.project(db, m.projectId);
           const by = S.user(db, m.invitedBy);
