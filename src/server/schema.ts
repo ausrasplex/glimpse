@@ -247,3 +247,15 @@ export const processingLogs = pgTable("processing_logs", {
   finishedAt: ts("finished_at"),
   details: jsonb("details").$type<Record<string, number | string>>().notNull().default({})
 }, t => [index("processing_logs_time").on(t.startedAt, t.id), index("processing_logs_item").on(t.item)]);
+
+// One independently replaceable JPEG per video entry. Keep the storage reference
+// until cleanup even when a project or entry has been removed.
+export const entryPosters = pgTable("entry_posters", {
+  entryId: text("entry_id").primaryKey(),
+  mediaId: text("media_id").notNull().references(() => media.id, { onDelete: "cascade" }),
+  projectId: text("project_id").notNull(),
+  startAt: real("start_at").notNull(),
+  source: text("source").notNull(),
+  fileKey: text("file_key").notNull().unique(),
+  bytes: bigint("bytes", { mode: "number" }).notNull()
+}, t => [index("entry_posters_media_idx").on(t.mediaId)]);

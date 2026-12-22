@@ -1,3 +1,4 @@
+import { currentPoster } from "../server/posters";
 import { pruneLogs } from "../server/processingLog";
 import { segments } from "./cache";
 import { mediaSlots, segmentSlots } from "./performance";
@@ -58,6 +59,18 @@ async function main() {
     .where(and(eq(schema.media.kind, "video"), eq(schema.media.status, "READY"), isNull(schema.media.posterAt)));
   for (const m of older) await enqueue.recolour(m.id).catch(() => undefined);
   if (older.length) log("checking", older.length, "older clips for HDR colour and posters");
+  // One low-priority job per video with missing or outdated project thumbnails.
+  const { media: videos, entries, entryPosters } = schema;
+  const pending = await db.selectDistinct({ id: videos.id }).from(entries)
+    .innerJoin(videos, eq(videos.id, entries.mediaId)).leftJoin(entryPosters, currentPoster)
+    .where(and(eq(videos.kind, "video"), eq(videos.status, "READY"), isNull(entryPosters.entryId)));
+  // Queue in small batches without delaying the worker heartbeat on large libraries.
+  void (async () => {
+    for (let i = 0; i < pending.length; i += 20) {
+      await Promise.all(pending.slice(i, i + 20).map(video =>
+        enqueue.makePoster(video.id, 20).catch(e => log("poster backfill", e))));
+    }
+  })();
   backfillPeaks().catch((e) => log("waveforms:", (e as Error).message));
 
   const beat = () => conn.set("glimpse:worker", JSON.stringify({ at: Date.now(), ffmpeg: ff, gpu: !!gpu.device, gpuNote: gpu.note }), "EX", 60).catch(() => undefined);

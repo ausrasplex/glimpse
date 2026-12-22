@@ -43,11 +43,19 @@ export function lastActivity(db, pid) {
   return last || (project(db, pid) || {}).createdAt || 0;
 }
 
+// Old servers and photos use the media poster. An explicit null means that
+// the project frame is pending, never substitute a different project's image.
+export function entryMedia(db, e) {
+  const m = media(db, e.mediaId);
+  return m && e.thumb !== undefined ? { ...m, thumb: e.thumb } : m;
+}
+
 export function coverOf(db, pid) {
   const p = project(db, pid);
-  if (p && p.cover) { const m = media(db, p.cover); if (m) return m; }
+
   const es = projectEntries(db, pid).slice().sort((a, b) => b.createdAt - a.createdAt);
-  return es.length ? media(db, es[0].mediaId) : null;
+  const chosen = p?.cover && es.find(e => e.mediaId === p.cover);
+  return es.length ? entryMedia(db, chosen || es[0]) : null;
 }
 
 // Projects the user can see, with their own category, pin and archive state.
@@ -83,7 +91,7 @@ export function moodColor(db, ownerId, label) {
 
 // The section of the clip used in this project (project override wins).
 export function clipOf(db, e) {
-  const m = media(db, e.mediaId) || { clipStart: 0, clipEnd: 1, duration: 1, grad: "" };
+  const m = entryMedia(db, e) || { clipStart: 0, clipEnd: 1, duration: 1, grad: "" };
   const start = e.trim ? e.trim.start : m.clipStart;
   const end = e.trim ? e.trim.end : m.clipEnd;
   return { m, start, end, len: +(end - start).toFixed(1) };

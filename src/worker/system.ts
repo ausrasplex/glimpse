@@ -68,6 +68,16 @@ export async function cleanup() {
   await db.update(schema.invites).set({ status: "expired" }).where(and(eq(schema.invites.status, "pending"), lt(schema.invites.expiresAt, new Date())));
   // Finished invites (joined, expired, revoked, declined) are only history: keep 30 days of it.
   await db.delete(schema.invites).where(and(inArray(schema.invites.status, ["accepted", "expired", "revoked", "declined"]), lt(schema.invites.createdAt, new Date(Date.now() - 30 * 86400e3))));
+  // A project may disappear while the video stays in another project.
+  const p = schema.entryPosters, e = schema.entries;
+  const stale = await db.select({ key: p.fileKey }).from(p).leftJoin(e, and(
+    eq(e.id, p.entryId), eq(e.mediaId, p.mediaId), eq(e.projectId, p.projectId)))
+    .where(isNull(e.id)).limit(500);
+  if (stale.length) {
+    const files = stale.map(r => r.key);
+    await deleteKeys(files);
+    await db.delete(p).where(inArray(p.fileKey, files));
+  }
   // Uploads that were never saved as an entry.
   const used = db.select({ id: schema.entries.mediaId }).from(schema.entries);
   const orphans = await db.select().from(schema.media).where(and(lt(schema.media.createdAt, two), notInArray(schema.media.id, used)));

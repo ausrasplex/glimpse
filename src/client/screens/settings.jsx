@@ -247,7 +247,7 @@ function ImmichAdmin() {
 const maintenanceTasks = [
   { mode: "hdr", title: "Reprocess HDR videos", detail: "Check each original and rebuild playback, posters and filmstrips for HDR videos only." },
   { mode: "videos", title: "Reprocess all videos", detail: "Rebuild playback, posters and filmstrips for all ready videos using the current settings." },
-  { mode: "thumbnails", title: "Regenerate thumbnails", detail: "Rebuild video posters and filmstrips from existing playback copies without re-encoding video." },
+  { mode: "thumbnails", title: "Regenerate thumbnails", detail: "Rebuild each project thumbnail at its saved trim start and refresh full video filmstrips without re-encoding video." },
   { mode: "retry", title: "Retry failed items", detail: "Retry failed photos and videos with saved originals. Incomplete uploads without a source are skipped." }
 ];
 

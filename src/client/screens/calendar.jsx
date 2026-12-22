@@ -130,7 +130,7 @@ export function Calendar({ params }) {
         <div key={monthKey} className={"cal pad" + (dir > 0 ? " from-right" : dir < 0 ? " from-left" : "")}>
           {cells.map((c) => {
             const es = byDay[c.key] || [];
-            const m = es.length ? S.media(db, es[0].mediaId) : null;
+            const m = es.length ? S.entryMedia(db, es[0]) : null;
             const isFuture = c.key > t;
             const bg = m ? (m.thumb ? "url(" + m.thumb + ") center/cover" : m.grad) : undefined;
             const off = isFuture || (!c.inMonth && !es.length);
@@ -222,7 +222,7 @@ export function Grid({ params }) {
         {!es.length ? <div className="small faint" style={{ padding: 40, textAlign: "center" }}>No clips in {cur.p.name} yet.</div> : null}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0,1fr))", gap: 2 }}>
           {es.map((e) => {
-            const m = S.media(db, e.mediaId);
+            const m = S.entryMedia(db, e);
             const mc = S.moodColor(db, e.authorId, e.mood);
             const author = S.user(db, e.authorId);
             return (

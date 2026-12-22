@@ -186,7 +186,7 @@ function OnThisDay({ groups }) {
   const [i, setI] = useState(0);
   const g = groups[0];
   const e = g.list[i % g.list.length];
-  const m = S.media(db, e.mediaId);
+  const m = S.entryMedia(db, e);
   const c = S.clipOf(db, e);
   const p = S.project(db, e.projectId);
   const by = S.user(db, e.authorId);

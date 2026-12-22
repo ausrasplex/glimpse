@@ -1,3 +1,4 @@
+import { entryPosterFile } from "@/server/posters";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/server/db";
 import { fileSession } from "@/server/session";
@@ -15,6 +16,10 @@ export async function GET(req: Request, ctx: { params: Promise<{ path: string[] 
   const uid = s?.user.id ?? null;
   const [kind, idv, variant] = path;
 
+  if (kind === "entry" && variant === "poster") {
+    const key = await entryPosterFile(idv, uid, invite);
+    return key ? streamObject(req, key, "image/jpeg") : nf();
+  }
   if (kind === "media") {
     if (!uid && !(invite && variant === "poster")) return nf();
     if (!(await canSeeMedia(uid, idv, invite))) return nf();

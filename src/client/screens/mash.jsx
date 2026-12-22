@@ -40,7 +40,7 @@ function textScene(db, d, e, i) {
   const t0 = d.tracks.length ? S.track(db, d.tracks[0].trackId) : null;
   const music = !!t0 && d.audio !== "clips";
   const ent = e || { date: todayKey(), note: "A note from this day" };
-  const md = e ? S.media(db, e.mediaId) : null;
+  const md = e ? S.entryMedia(db, e) : null;
   const [l1, l2] = shStampLines(st, ent.date, ent.note || "", i);
   // Behind the text, the clip as the mash will show it: filling the frame, or fitted with a blur or bars around it.
   const pic = md ? (md.thumb ? "url(" + md.thumb + ") center/cover, " + md.grad : md.grad) : "linear-gradient(160deg,#C98A4B,#584E75)";
@@ -429,7 +429,7 @@ export function MashStep3() {
   const { picked } = selection(db, d);
   const secs = estimate(db, d, picked);
   const orientCount = { portrait: 0, landscape: 0, square: 0 };
-  picked.forEach((e) => { const md = S.media(db, e.mediaId); orientCount[(md && md.orient) || "portrait"]++; });
+  picked.forEach((e) => { const md = S.entryMedia(db, e); orientCount[(md && md.orient) || "portrait"]++; });
   const misfit = picked.length - orientCount[d.shape];
   const best = Object.keys(orientCount).sort((a, b) => orientCount[b] - orientCount[a])[0];
   const musicOn = d.audio !== "clips" && d.tracks.length > 0;
@@ -660,7 +660,7 @@ export function MashLibrary() {
     const sh = SHAPES[m.shape];
     const open = menu === m.id;
     const first = S.entry(db, m.entryIds[0]);
-    const md = first ? S.media(db, first.mediaId) : null;
+    const md = first ? S.entryMedia(db, first) : null;
     const p = S.project(db, m.projectId);
     const by = S.user(db, m.ownerId);
     const tw = m.shape === "landscape" ? 64 : m.shape === "square" ? 50 : 34, th = m.shape === "landscape" ? 36 : m.shape === "square" ? 50 : 60;
@@ -705,7 +705,7 @@ export function MashLibrary() {
         {busy.length ? (
           <Section title="Rendering">
             {busy.map((m) => {
-              const first = S.entry(db, m.entryIds[0]); const md = first ? S.media(db, first.mediaId) : null;
+              const first = S.entry(db, m.entryIds[0]); const md = first ? S.entryMedia(db, first) : null;
               const left = Math.max(2, Math.round((100 - m.progress) / 3.5 * 0.5));
               return (
                 <div key={m.id} className="hrow gap14 card">

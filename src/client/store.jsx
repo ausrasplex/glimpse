@@ -142,10 +142,14 @@ export function AppProvider({ initial, children }) {
 
   // While uploads, conversions or renders are running, keep the data fresh.
   useEffect(() => {
+    let pendingSince = 0;
     const t = setInterval(() => {
       const d = dbRef.current;
       if (!d || document.hidden) return;
-      const busy = d.mashes.some((m) => m.status === "rendering" || m.status === "queued") || d.media.some((m) => m.status === "PROCESSING" || m.status === "UPLOADING") || d.tracks.some((t) => t.status === "processing") || !!(d.admin && ((d.admin.queue || []).length || d.admin.maintenance?.active || (d.admin.preparing || []).length));
+      // Poll briefly for newly saved trims, then fall back to the normal slow refresh.
+      const waiting = d.entries.some(e => e.thumb === null);
+      pendingSince = waiting ? pendingSince || Date.now() : 0;
+      const busy = (waiting && Date.now() - pendingSince < 30000) || d.mashes.some((m) => m.status === "rendering" || m.status === "queued") || d.media.some((m) => m.status === "PROCESSING" || m.status === "UPLOADING") || d.tracks.some((t) => t.status === "processing") || !!(d.admin && ((d.admin.queue || []).length || d.admin.maintenance?.active || (d.admin.preparing || []).length));
       if (busy) refresh().then((nd) => {
         if (!nd) return;
         nd.mashes.forEach((m) => {

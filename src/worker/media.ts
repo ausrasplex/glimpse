@@ -1,3 +1,4 @@
+import { currentPoster } from "../server/posters";
 import { activity, diagnosis, type Outcome } from "../server/processingLog";
 // Uploaded clips and photos: probe, playback copy, poster, frame strip. Also Immich imports.
 import { mkdir, rm, stat, readFile, writeFile } from "node:fs/promises";
@@ -5,7 +6,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { db, schema } from "../server/db";
 import { id } from "../server/ids";
 import type { Mode } from "../server/maintenance";
@@ -98,35 +99,89 @@ async function still(args: (filter: string) => string[], color: Probe["color"]) 
 const posterOf = (src: string, at: number, out: string, color: Probe["color"]) =>
   still((tm) => ["-ss", at.toFixed(2), "-i", src, "-frames:v", "1", "-vf", tm + "scale='if(gt(iw,ih),-2,480)':'if(gt(iw,ih),480,-2)'", "-q:v", "4", out], color);
 
-// Once the clip's been trimmed and saved, the poster shows the trim's first frame; before that, a frame a fifth of the way in.
-// A project's own trim counts when every entry using the clip starts at the same point (a clip in one project, usually).
+// The media poster remains available to old clients. It never uses a project's private override.
+const frameTime = (start: number, duration: number) =>
+  Math.round(Math.min(Math.max(0, start), Math.max(0, duration - 0.1)) * 100) / 100;
+
 async function posterTime(mediaId: string, duration: number) {
   const m = await db.query.media.findFirst({ where: eq(schema.media.id, mediaId) });
-  const used = await db.select({ trimStart: schema.entries.trimStart }).from(schema.entries).where(eq(schema.entries.mediaId, mediaId));
-  const starts = [...new Set(used.map((e) => e.trimStart ?? m?.clipStart ?? 0))];
-  const at = !used.length || !m ? duration * 0.2 : starts.length === 1 ? starts[0] : m.clipStart;
-  // A little past the cut, so a frame right on it isn't the one before.
-  return Math.round(Math.min(Math.max(0, at), Math.max(0, duration - 0.1)) * 100) / 100;
+  const used = await db.query.entries.findFirst({ where: eq(schema.entries.mediaId, mediaId), columns: { id: true } });
+  return frameTime(used && m ? m.clipStart : duration * 0.2, duration);
 }
 
-/** Redo a video's poster at its clip's start (after a trim is saved). Quick: one frame from the small playback copy. */
-export async function makePoster(mediaId: string) {
-  const m = await db.query.media.findFirst({ where: eq(schema.media.id, mediaId) });
-  // Not ready yet: processMedia makes the poster at the right frame when it finishes.
-  if (!m || m.kind !== "video" || m.status !== "READY" || !m.playbackKey) return;
-  const at = await posterTime(mediaId, m.duration);
-  if (m.posterKey && m.posterAt != null && Math.abs(m.posterAt - at) < 0.005) return;
-  const dir = await tmpDir("poster-" + mediaId);
+type Video = typeof schema.media.$inferSelect;
+type Entry = typeof schema.entries.$inferSelect;
+
+// Publish only if the source and trim still match. Different jobs use different
+// object names and scratch directories, so a late write cannot overwrite a newer frame.
+async function saveEntryPoster(m: Video, e: Entry, file: string) {
+  const key = keys.mediaPrefix(m.ownerId, m.id) + id() + "-entry.jpg";
+  const bytes = await size(file);
+  const startAt = e.trimStart ?? m.clipStart;
+  const { entries, media, entryPosters: p } = schema;
+  await putFile(key, file, "image/jpeg");
+  let discard: string | undefined = key;
   try {
-    const playback = await mediaInput(m.playbackKey, join(dir, "playback.mp4"));
-    const p = await probe(playback);
-    const poster = join(dir, "poster.jpg");
-    await posterOf(playback, at, poster, p.color);
-    const key = m.posterKey || keys.mediaPoster(m.ownerId, m.id);
-    await putFile(key, poster, "image/jpeg");
-    // A concurrent rebuild may have published a different playback copy.
-    await db.update(schema.media).set({ posterKey: key, posterAt: at })
-      .where(and(eq(schema.media.id, mediaId), eq(schema.media.playbackKey, m.playbackKey)));
+    discard = await db.transaction(async tx => {
+      const [source] = await tx.select().from(media).where(eq(media.id, m.id)).for("update");
+      if (!source || source.posterKey !== m.posterKey || source.playbackKey !== m.playbackKey) return key;
+      const [cur] = await tx.select().from(entries).where(eq(entries.id, e.id)).for("update");
+      if (!cur || cur.mediaId !== m.id || cur.projectId !== e.projectId ||
+        (cur.trimStart ?? source.clipStart) !== startAt) return key;
+      const [old] = await tx.select().from(p).where(eq(p.entryId, e.id));
+      const values = { mediaId: m.id, projectId: e.projectId, startAt, fileKey: key, source: m.posterKey!, bytes };
+      await tx.insert(p).values({ entryId: e.id, ...values }).onConflictDoUpdate({ target: p.entryId, set: values });
+      return old?.fileKey;
+    });
+  } finally {
+    if (discard) await deleteKeys([discard]).catch(err => console.error("[poster] cleanup", err));
+  }
+}
+
+export async function makePoster(mediaId: string, prepared?: { playback: string; poster: string; source: string }) {
+  const { media, entries, entryPosters: p } = schema;
+  const m = await db.query.media.findFirst({ where: eq(media.id, mediaId) });
+  if (!m || m.kind !== "video" || m.status !== "READY" || !m.playbackKey || !m.posterKey) return;
+  const at = await posterTime(mediaId, m.duration);
+  const legacy = m.posterAt == null || Math.abs(m.posterAt - at) >= 0.005;
+  const missing = await db.select({ entry: entries }).from(entries)
+    .innerJoin(media, eq(media.id, entries.mediaId)).leftJoin(p, currentPoster)
+    .where(and(eq(entries.mediaId, mediaId), isNull(p.entryId)));
+  if (!legacy && !missing.length) return;
+  const dir = await tmpDir("poster-" + id());
+  try {
+    const ready = prepared?.source === m.posterKey ? prepared : null;
+    let playback = ready?.playback;
+    let color: Probe["color"] | undefined;
+    const frames = new Map<number, string>();
+    // Reuse the frame already extracted by the upload or rebuild. Backfill
+    // matching frames from the small JPEG without downloading a video from S3.
+    const frame = async (time: number) => {
+      const previous = frames.get(time);
+      if (previous) return previous;
+      const file = join(dir, frames.size + ".jpg");
+      if (time === at && !legacy) {
+        if (ready) return ready.poster;
+        try {
+          const existing = await mediaInput(m.posterKey!, file);
+          frames.set(time, existing);
+          return existing;
+        } catch { /* Regenerate if the old poster is missing. */ }
+      }
+      playback ??= await mediaInput(m.playbackKey!, join(dir, "playback.mp4"));
+      color ??= (await probe(playback)).color;
+      await posterOf(playback, time, file, color);
+      frames.set(time, file);
+      return file;
+    };
+    if (legacy) {
+      await putFile(m.posterKey, await frame(at), "image/jpeg");
+      await db.update(media).set({ posterAt: at }).where(and(eq(media.id, mediaId), eq(media.posterKey, m.posterKey)));
+    }
+    for (const { entry } of missing) {
+      const file = await frame(frameTime(entry.trimStart ?? m.clipStart, m.duration));
+      await saveEntryPoster(m, entry, file);
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -179,7 +234,7 @@ async function publishVideo(m: typeof schema.media.$inferSelect, playback: strin
     return "skipped";
   }
   await clean([m.posterKey, m.stripKey, thumbnails ? null : m.playbackKey]);
-  await makePoster(m.id).catch(e => console.error("[maintenance] poster", e));
+  await makePoster(m.id, { playback, poster, source: posterKey });
   return "updated";
 }
 
@@ -292,7 +347,7 @@ export async function processMedia(mediaId: string, mode?: Mode, queued?: number
       ...(taken ? { takenDay: taken.day, takenAt: m.takenAt ?? taken.at } : {})
     });
     // Saved (and trimmed) while this was running: catch the poster up to the chosen start.
-    await makePoster(mediaId).catch((e) => console.error("[media] poster", mediaId, (e as Error).message));
+    await makePoster(mediaId, { playback, poster, source: ok }).catch((e) => console.error("[media] poster", mediaId, (e as Error).message));
   } catch (e) {
     outcome = "failed";
     event.details.error = diagnosis(e);
