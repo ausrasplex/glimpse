@@ -1,4 +1,5 @@
 import React from "react";
+import { watchPreview } from "./preview";
 import * as RD from "@radix-ui/react-dialog";
 import * as RS from "@radix-ui/react-switch";
 import * as RT from "@radix-ui/react-toast";
@@ -279,15 +280,28 @@ export function Thumb({ m, className, style, children, label }) {
 // Plays the chosen section of a clip. Real videos loop the section; sample clips show a gentle "playing" sweep.
 // Android's WebView draws a big grey play button over a video that has no poster; a clear one keeps the thumbnail behind it.
 export const NO_POSTER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
-export function ClipView({ m, start, end, playing, onEnded, loop, style, children, fit, muted, onClock, onShown }) {
+export function ClipView({ m, start, end, playing, onEnded, loop, style, children, fit, muted, onClock, onShown, onPreviewFailure }) {
   const ref = useRef(null);
   const url = m ? m.liveUrl || (m.liveId ? live.video[m.liveId] : null) || m.src || null : null;
   const [t, setT] = useState(0);
+  const previewFailure = useRef(onPreviewFailure);
+  previewFailure.current = onPreviewFailure;
   useEffect(() => {
     const v = ref.current;
     if (!v) return;
-    v.currentTime = start || 0;
-    if (playing) { const p = v.play(); if (p && p.catch) p.catch(() => {}); } else v.pause();
+    let active = true;
+    const fail = reason => {
+      if (active && ref.current === v) previewFailure.current?.(reason);
+    };
+    const stop = playing && previewFailure.current ? watchPreview(v, () => fail("media")) : null;
+    try {
+      v.currentTime = start || 0;
+      if (playing) v.play()?.catch(e => {
+        if (e.name !== "AbortError") fail(e.name === "NotAllowedError" ? "blocked" : "media");
+      });
+      else v.pause();
+    } catch { fail("media"); }
+    return () => { active = false; stop?.(); };
   }, [playing, start, end, url]);
   useEffect(() => {
     if (url || !playing) { setT(0); return; }
