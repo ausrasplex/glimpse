@@ -196,6 +196,14 @@ const g = {
       const args = { ...options, server, token, tag };
       return run ? Media.phoneMash(args) : Media.inspectMash(args);
     },
+    onWifi: () => Media.mashWifi().then(r=>r.connected),
+    async offlineMash(project) {
+      const {server, token} = g;
+      if (!server || !token) throw new Error("Sign in again.");
+      const tag = await sessionTag(server,token);
+      if (token !== g.token || server !== g.server) throw new Error("Session changed.");
+      return Media.offlineMash({ tag, project });
+    },
     mashStatus: () => Media.mashStatus(),
     cancelMash: () => Media.cancelMash(),
     clearMashLibrary: () => Media.clearMashLibrary(),

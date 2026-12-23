@@ -1,3 +1,4 @@
+import { useWarmPosters } from "../mediaWarm.js";
 import React from "react";
 import { useApp } from "../store.jsx";
 import { copyText } from "../platform.js";
@@ -143,6 +144,7 @@ export function ProjectPage({ params }) {
   const [limit, setLimit] = useState(30);
   const p = S.project(db, pid);
   const m = p && S.membership(db, pid, me.id);
+  useWarmPosters(m ? S.projectEntries(db,pid).sort((a,b)=>b.date.localeCompare(a.date)).slice(limit,limit+30).map(e=>S.entryMedia(db,e)?.thumb) : []);
   if (!p || !m) {
     return <Screen><TopBar title="Project" /><div className="small faint" style={{ padding: 40, textAlign: "center" }}>You're not in this project any more.</div></Screen>;
   }

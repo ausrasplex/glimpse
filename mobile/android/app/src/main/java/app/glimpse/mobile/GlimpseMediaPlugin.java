@@ -46,6 +46,32 @@ import org.json.JSONObject;
 )
 public class GlimpseMediaPlugin extends Plugin {
     private final ExecutorService work = Executors.newFixedThreadPool(3);
+    @PluginMethod
+    public void mashWifi(PluginCall call) {
+        JSObject result=new JSObject();
+        result.put("connected",PhoneMash.wifiConnected(getContext()));
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void offlineMash(PluginCall call) {
+        String tag=call.getString("tag",""), project=call.getString("project","");
+        if(!tag.matches("[a-zA-Z0-9_-]{43}") || !project.matches("[a-zA-Z0-9_-]{1,60}")){
+            call.reject("Invalid offline selection."); return;
+        }
+        File file=new File(getContext().getNoBackupFilesDir(),"mash-library/"+tag+"/"+project+".json");
+        try {
+            if(!file.isFile() || file.length()>120000) throw new java.io.IOException();
+            String cuts;
+            try(java.io.BufferedReader reader=new java.io.BufferedReader(new java.io.FileReader(file))){
+                cuts=reader.readLine();
+            }
+            Intent intent=new Intent(getContext(),SequenceActivity.class)
+                .putExtra("offlineTag",tag).putExtra("cuts",cuts);
+            startActivityForResult(call,intent,"sequenceResult");
+        } catch(Exception e){call.reject("No saved clips for this project yet.");}
+    }
+
     private volatile PhoneMash mash;
     @PluginMethod
     public void inspectMash(PluginCall call) {

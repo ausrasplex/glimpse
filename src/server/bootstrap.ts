@@ -152,11 +152,12 @@ export async function buildBootstrap(me: User) {
 export async function pulseOf(userId: string): Promise<string> {
   const [r] = await db.select({ n: sql<number>`count(*)::int`, at: sql<string>`coalesce(max(${schema.notifications.createdAt})::text, '')` }).from(schema.notifications).where(eq(schema.notifications.userId, userId));
   const [state] = await db.select({ value: sql<string>`hashtextextended(coalesce(string_agg(
-    json_build_array(viewer.project_id, owner.user_id, c.id, c.name, c.color, c.daily)::text,
+    json_build_array(viewer.project_id, owner.user_id, project.phone_mash, c.id, c.name, c.color, c.daily)::text,
     ',' order by viewer.project_id), ''), 0)::text` })
     .from(sql`project_members viewer
+      join projects project on project.id = viewer.project_id
       join project_members owner on owner.project_id = viewer.project_id and owner.status = 'ACTIVE' and owner.role = 'OWNER'
-      join categories c on c.id = owner.category_id and c.user_id = owner.user_id`)
+      left join categories c on c.id = owner.category_id and c.user_id = owner.user_id`)
     .where(sql`viewer.user_id = ${userId} and viewer.status = 'ACTIVE'`);
   return r.n + "/" + r.at + "/" + state.value;
 }

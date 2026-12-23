@@ -1,3 +1,4 @@
+import { useWarmNeighbours } from "../mediaWarm.js";
 import React from "react";
 import { clipLoop } from "../clipLoop";
 import { ClipInfo, ClipInfoButton } from "./clipInfo.jsx";
@@ -339,6 +340,7 @@ function Player({ entryId, onClose }) {
   const [room, setRoom] = useState({ w: 390, h: 760 });
   const e = S.entry(db, id) || S.entry(db, entryId);
   const { prev, next, at, of } = neighbours(db, e);
+  useWarmNeighbours(prev && S.entryMedia(db,prev)?.src, next && S.entryMedia(db,next)?.src);
   const go = (x, d) => { if (!x) return; setDir(d); setId(x.id); setPlaying(true); };
   const close = () => onClose(e.id);
   const swipe = useSwipe(() => go(prev, -1), () => go(next, 1));

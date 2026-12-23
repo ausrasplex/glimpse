@@ -26,10 +26,10 @@ final class PhoneMash {
     private final Uri endpoint;
     private final String token, project;
     private final JSONArray cuts;
-    private final boolean wifi, keep;
+    private final boolean wifi, keep, offlineOnly;
     private final long limit;
     private final List<File> volumes = new ArrayList<>();
-    
+
     private volatile boolean cancelled;
     volatile String status = "Preparing…";
     private Transformer transformer;
@@ -50,7 +50,8 @@ final class PhoneMash {
         endpoint = server.buildUpon().appendPath("api").appendPath("phone-mash")
             .appendQueryParameter("project",project).build();
         wifi = call.getBoolean("wifi",true);
-        keep = call.getBoolean("keep",false);
+        offlineOnly = call.getBoolean("offlineOnly",false);
+        keep = offlineOnly || call.getBoolean("keep",false);
         limit = Math.max(0,Math.min(64,call.getInt("limit",4))) * 1073741824L;
         library = new File(context.getNoBackupFilesDir(),"mash-library/"+tag);
         volumes.add(context.getCacheDir());
@@ -75,14 +76,14 @@ final class PhoneMash {
         if (files!=null) for (File f:files) bytes+=f.length();
         return bytes;
     }
-    private boolean onWifi() {
+    static boolean wifiConnected(Context context) {
         ConnectivityManager cm=context.getSystemService(ConnectivityManager.class);
         NetworkCapabilities caps=cm.getNetworkCapabilities(cm.getActiveNetwork());
         return caps!=null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
     }
     private void check() throws IOException {
         if (cancelled) throw new InterruptedIOException();
-        if (wifi && !onWifi()) throw new IOException("Wi-Fi is required. Reconnect and try again.");
+        if (wifi && !wifiConnected(context)) throw new IOException("Wi-Fi is required. Reconnect and try again.");
     }
     private long download, outputBudget, retain;
     JSObject inspect() throws Exception {
@@ -109,7 +110,7 @@ final class PhoneMash {
         info.put("local",local);
         info.put("total",ids.size());
         info.put("output",outputBudget);
-        info.put("wifi",onWifi());
+        info.put("wifi",wifiConnected(context));
         info.put("used",used());
         info.put("retain",retain);
         JSONArray space=new JSONArray();
@@ -246,6 +247,38 @@ final class PhoneMash {
             throw ex;
         }
     }
+    private void saveLibrary(Map<String,File> sources) throws Exception {
+        JSONArray local=new JSONArray();
+        library.mkdirs();
+        for(int i=0;i<cuts.length();i++){
+            if(cancelled) throw new InterruptedIOException();
+            JSONObject c=cuts.getJSONObject(i);
+            if(!c.getBoolean("own")) continue;
+            if(!cached(c)){
+                File dest=cache(c), src=sources.get(field(c,"id"));
+                if(!src.renameTo(dest)){
+                    File tmp=new File(library,dest.getName()+".part");
+                    try {
+                        try(InputStream in=new FileInputStream(src);OutputStream out=new FileOutputStream(tmp)){
+                            if(copy(in,out,false)!=src.length()) throw new IOException();
+                        }
+                        if(!tmp.renameTo(dest)) throw new IOException();
+                    } finally { tmp.delete(); }
+                }
+            }
+            JSONObject cut=new JSONObject();
+            for(String k:new String[]{"id","from","to","muted"}) cut.put(k,c.get(k));
+            cut.put("original",true);
+            local.put(cut);
+        }
+        if(local.length()>0){
+            File tmp=new File(library,project+".tmp");
+            try(FileOutputStream out=new FileOutputStream(tmp)){
+                out.write(local.toString().getBytes("UTF-8"));
+            }
+            if(!tmp.renameTo(new File(library,project+".json"))) throw new IOException();
+        }
+    }
     static void erase(File dir) {
         File[] list=dir.listFiles();
         if(list!=null) for(File child:list) {
@@ -256,15 +289,20 @@ final class PhoneMash {
     }
     void run() {
         File folder=null;
-        boolean saved=false, uploaded=false;
+        boolean saved=false, uploaded=false, retentionFailed=false;
         String failure="Check your connection and original sharing permissions.";
         try {
             inspect();
-            if(Build.VERSION.SDK_INT<29 && call.getString("tree","").isEmpty()) throw new IOException();
+            if(!offlineOnly && Build.VERSION.SDK_INT<29 && call.getString("tree","").isEmpty()) throw new IOException();
             verify();
             File root=volumes.get(call.getInt("volume",0));
             failure="Check available storage or choose another drive.";
-            long required=download+outputBudget;
+            long required=download+(offlineOnly ? 0 : outputBudget);
+            if(!offlineOnly && call.getString("tree","").isEmpty()) {
+                if(root.equals(volumes.get(0))) required+=outputBudget;
+                else if(volumes.get(0).getUsableSpace()<outputBudget) throw new IOException();
+            }
+            if(keep && !root.equals(volumes.get(0)) && volumes.get(0).getUsableSpace()<retain) throw new IOException();
             if(root.getUsableSpace()<required || (keep && used()+retain>limit)) throw new IOException();
             folder=new File(root,"phone-mash-v1");
             erase(folder);
@@ -275,6 +313,7 @@ final class PhoneMash {
             for(int i=0;i<cuts.length();i++) if(!cuts.getJSONObject(i).getBoolean("muted")) audio=true;
             for(int i=0;i<cuts.length();i++){
                 JSONObject c=cuts.getJSONObject(i);
+                if(offlineOnly && !c.getBoolean("own")) throw new IOException();
                 String id=field(c,"id");
                 File file=sources.get(id);
                 if(file==null){
@@ -296,6 +335,13 @@ final class PhoneMash {
                 edits.add(edit.build());
             }
             verify();
+            if(offlineOnly) {
+                status="Saving offline originals…";
+                failure="Couldn’t keep originals. Check internal storage.";
+                saveLibrary(sources);
+                saved=true;
+                return;
+            }
             failure="Media3 couldn't render this selection. Try SDR or the server.";
             status="Rendering on phone…";
             File output=new File(folder,"output-"+UUID.randomUUID()+".mp4");
@@ -306,22 +352,9 @@ final class PhoneMash {
             failure="Couldn’t save the MP4. Check destination space and access.";
             save(output);
             saved=true;
-            if(keep && !cancelled){
-                library.mkdirs();
-                for(int i=0;i<cuts.length();i++){
-                    JSONObject c=cuts.getJSONObject(i);
-                    if(!c.getBoolean("own") || cached(c)) continue;
-                    File dest=cache(c), src=sources.get(field(c,"id"));
-                    if(!src.renameTo(dest)){
-                        File tmp=new File(library,dest.getName()+".part");
-                        try {
-                            try(InputStream in=new FileInputStream(src);OutputStream out=new FileOutputStream(tmp)){
-                                if(copy(in,out,false)!=src.length()) throw new IOException();
-                            }
-                            tmp.renameTo(dest);
-                        } finally {tmp.delete();}
-                    }
-                }
+            if(keep && !cancelled) {
+                try { saveLibrary(sources); }
+                catch(Exception e){ retentionFailed=true; }
             }
             if(call.getBoolean("backup",false) && !cancelled){
                 status="Uploading private copy…";
@@ -335,6 +368,7 @@ final class PhoneMash {
             if(saved){
                 JSObject result=new JSObject();
                 result.put("uploaded",uploaded);
+                result.put("retentionFailed",retentionFailed);
                 call.resolve(result);
             } else call.reject(failure);
         }
