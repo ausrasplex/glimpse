@@ -72,6 +72,22 @@ public class GlimpseMediaPlugin extends Plugin {
         } catch(Exception e){call.reject("No saved clips for this project yet.");}
     }
 
+    // A killed process cannot run finally. Reclaim interrupted downloads once on the next launch.
+    private static final java.util.concurrent.atomic.AtomicBoolean cleaned=new java.util.concurrent.atomic.AtomicBoolean();
+    @Override public void load() {
+        super.load();
+        if(cleaned.compareAndSet(false,true)) {
+            work.execute(()->{
+                synchronized(GlimpseMediaPlugin.this) {
+                    if(mash!=null) return;
+                    PhoneMash.erase(new File(getContext().getCacheDir(),"phone-mash-v1"));
+                    for(File dir:getContext().getExternalCacheDirs())
+                        if(dir!=null) PhoneMash.erase(new File(dir,"phone-mash-v1"));
+                }
+            });
+        }
+    }
+
     private volatile PhoneMash mash;
     @PluginMethod
     public void inspectMash(PluginCall call) {

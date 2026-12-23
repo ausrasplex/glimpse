@@ -30,6 +30,7 @@ final class PhoneMash {
     private final long limit;
     private final List<File> volumes = new ArrayList<>();
 
+    private volatile HttpURLConnection active;
     private volatile boolean cancelled;
     volatile String status = "Preparing…";
     private Transformer transformer;
@@ -129,6 +130,7 @@ final class PhoneMash {
             if(caps==null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) throw new IOException();
             h=(HttpURLConnection)network.openConnection(url);
         } else h=(HttpURLConnection)url.openConnection();
+        active=h;
         h.setRequestMethod(method);
         h.setUseCaches(false);
         h.setInstanceFollowRedirects(false);
@@ -166,7 +168,7 @@ final class PhoneMash {
             for(int i=0;i<cuts.length();i++)
                 for(String k:new String[]{"entry","id","from","to","bytes","muted","own"})
                     if(!current.getJSONObject(i).getString(k).equals(cuts.getJSONObject(i).getString(k))) throw new IOException();
-        } finally { h.disconnect(); }
+        } finally { active=null; h.disconnect(); }
     }
     private void download(JSONObject c,File file) throws Exception {
         Uri url=endpoint.buildUpon().appendQueryParameter("entries",field(c,"entry"))
@@ -177,7 +179,7 @@ final class PhoneMash {
             try(InputStream in=h.getInputStream(); OutputStream out=new FileOutputStream(file)){
                 if(copy(in,out,true)!=c.getLong("bytes")) throw new IOException();
             }
-        } finally { h.disconnect(); }
+        } finally { active=null; h.disconnect(); }
     }
     private void backup(File file) throws Exception {
         HttpURLConnection h=request(all(),"PUT");
@@ -187,7 +189,7 @@ final class PhoneMash {
             h.setRequestProperty("Content-Type","video/mp4");
             try(InputStream in=new FileInputStream(file);OutputStream out=h.getOutputStream()){copy(in,out,true);}
             if(h.getResponseCode()!=200) throw new IOException();
-        } finally { h.disconnect(); }
+        } finally { active=null; h.disconnect(); }
     }
     private void render(List<EditedMediaItem> edits,File output,boolean audio) {
         if(cancelled) return;
@@ -209,6 +211,8 @@ final class PhoneMash {
     }
     void cancel() {
         cancelled=true;
+        HttpURLConnection h=active;
+        if(h!=null) new Thread(h::disconnect,"mash-cancel").start();
         main.post(()->{
             try { if(transformer!=null && !done.isDone()) transformer.cancel(); }
             finally { done.complete(false); }
@@ -293,16 +297,24 @@ final class PhoneMash {
         String failure="Check your connection and original sharing permissions.";
         try {
             inspect();
-            if(!offlineOnly && Build.VERSION.SDK_INT<29 && call.getString("tree","").isEmpty()) throw new IOException();
+            if(!offlineOnly && Build.VERSION.SDK_INT<29 && call.getString("tree","").isEmpty()){
+                failure="Select a writable destination folder for this Android version.";
+                throw new IOException();
+            }
+            if(wifi && !wifiConnected(context)){
+                failure="Connect to Wi-Fi or turn off Wi-Fi only.";
+                throw new IOException();
+            }
             verify();
             File root=volumes.get(call.getInt("volume",0));
             failure="Check available storage or choose another drive.";
             long required=download+(offlineOnly ? 0 : outputBudget);
+            long internal=keep && !root.equals(volumes.get(0)) ? retain : 0;
             if(!offlineOnly && call.getString("tree","").isEmpty()) {
                 if(root.equals(volumes.get(0))) required+=outputBudget;
-                else if(volumes.get(0).getUsableSpace()<outputBudget) throw new IOException();
+                else internal+=outputBudget;
             }
-            if(keep && !root.equals(volumes.get(0)) && volumes.get(0).getUsableSpace()<retain) throw new IOException();
+            if(volumes.get(0).getUsableSpace()<internal) throw new IOException();
             if(root.getUsableSpace()<required || (keep && used()+retain>limit)) throw new IOException();
             folder=new File(root,"phone-mash-v1");
             erase(folder);
@@ -348,6 +360,7 @@ final class PhoneMash {
             boolean includeAudio=audio;
             main.post(()->render(edits,output,includeAudio));
             if(!done.get() || cancelled) throw new IOException();
+            if (cancelled) throw new InterruptedIOException();
             status="Saving MP4…";
             failure="Couldn’t save the MP4. Check destination space and access.";
             save(output);

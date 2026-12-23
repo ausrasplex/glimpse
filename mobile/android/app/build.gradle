@@ -39,6 +39,7 @@ android {
         }
     }
     buildTypes {
+        debug { applicationIdSuffix ".debug" }
         release {
             if (signingValue("storeFile", "GLIMPSE_KEYSTORE")) signingConfig signingConfigs.release
             minifyEnabled false

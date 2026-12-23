@@ -29,7 +29,7 @@ export function PhoneMash({ entries, project }) {
     : shared.length && !project.phoneMash ? "The owner can enable shared phone mashes in Edit project."
     : shared.some(e=>!e.shareOriginal) ? "Some uploaders haven’t shared their originals. You can still use the server." : "";
   async function inspect() {
-    show(true); warn(""); setJob(null);
+    show(true); warn(""); setJob(null); change("volume")(0);
     try {
       const ids = entries.map(e=>e.id).join(",");
       const { cuts } = await post("/api/phone-mash?project="+encodeURIComponent(project.id)+"&entries="+ids,{});
@@ -38,6 +38,7 @@ export function PhoneMash({ entries, project }) {
     } catch(e) { warn(e.status === 404 ? "Update the Glimpse server for phone rendering." : e.message); }
   }
   async function start(offlineOnly=false) {
+    if (running) return;
     run(true); warn(""); progress("Checking originals…");
     try {
       const result = await phone.mashRequest({ cuts:job.cuts, project:job.project, ...options, offlineOnly },true);
@@ -61,8 +62,8 @@ export function PhoneMash({ entries, project }) {
         {!info && !error && <span>Checking originals and free space…</span>}
         {info && <>
           <div className="card stack gap8" style={{padding:16}}>
-            {[["Selection",job.cuts.length+" clips · "+fmtDur(job.cuts.reduce((s,c)=>s+c.to-c.from,0)/1000)],
-              ["Originals on phone",info.local+" of "+info.total],["Download",(info.total-info.local)+" files · "+size(info.bytes)],
+            {[["Selection",job.cuts.length+(job.cuts.length===1 ? " clip · " : " clips · ")+fmtDur(job.cuts.reduce((s,c)=>s+c.to-c.from,0)/1000)],
+              ["Originals on phone",info.local+" of "+info.total],["Download",(info.total-info.local)+(info.total-info.local===1 ? " file · " : " files · ")+size(info.bytes)],
               ["Estimated space",size(required)],["Available",size(info.space[options.volume]||0)],
               ["Output","1080 × 1920 · MP4"]].map(([k,v])=><div className="hrow between" key={k}><span className="small muted">{k}</span><b>{v}</b></div>)}
           </div>
