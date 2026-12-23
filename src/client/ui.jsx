@@ -72,7 +72,8 @@ export function TabBar({ active }) {
 // screen-reader labelling and nested stacking. Rendered in place (no portal) so they stay inside the app column.
 // Focus moves to the panel itself rather than its first field, so phones don't pop the keyboard on open.
 const SR_ONLY = { position: "absolute", width: 1, height: 1, padding: 0, margin: -1, overflow: "hidden", clip: "rect(0,0,0,0)", whiteSpace: "nowrap", border: 0 };
-const focusPanel = (e) => { e.preventDefault(); if (e.currentTarget && e.currentTarget.focus) e.currentTarget.focus(); };
+// Focus during the rise animation must not scroll the device to reveal the translated panel.
+const focusPanel = (e) => { e.preventDefault(); if (e.currentTarget && e.currentTarget.focus) e.currentTarget.focus({ preventScroll: true }); };
 const closer = (onClose) => (o) => { if (!o && onClose) onClose(); };
 
 // Drag a sheet down to close it: from the handle or title bar any time, or from its content once that's
