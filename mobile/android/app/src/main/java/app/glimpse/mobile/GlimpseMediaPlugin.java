@@ -46,6 +46,56 @@ import org.json.JSONObject;
 )
 public class GlimpseMediaPlugin extends Plugin {
     private final ExecutorService work = Executors.newFixedThreadPool(3);
+    private volatile PhoneMash mash;
+    @PluginMethod
+    public void inspectMash(PluginCall call) {
+        work.execute(() -> {
+            try { call.resolve(new PhoneMash(getContext(),call).inspect()); }
+            catch(Exception e){ call.reject("Couldn’t check device storage."); }
+        });
+    }
+
+    @PluginMethod
+    public synchronized void phoneMash(PluginCall call) {
+        if(mash!=null){ call.reject("An export is already running."); return; }
+        try {
+            PhoneMash next=new PhoneMash(getContext(),call);
+            mash=next;
+            work.execute(()->{
+                try { next.run(); }
+                finally { mash=null; }
+            });
+        } catch(Exception e){ call.reject("Invalid phone mash."); }
+    }
+
+    @PluginMethod
+    public void mashStatus(PluginCall call) {
+        PhoneMash job=mash;
+        JSObject info=new JSObject();
+        info.put("status",job==null ? "" : job.status);
+        call.resolve(info);
+    }
+
+    @PluginMethod
+    public void cancelMash(PluginCall call) {
+        PhoneMash job=mash;
+        if(job!=null) job.cancel();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public synchronized void clearMashLibrary(PluginCall call) {
+        PhoneMash job=mash;
+        if(job!=null) job.cancel();
+        PhoneMash.erase(new java.io.File(getContext().getNoBackupFilesDir(),"mash-library"));
+        call.resolve();
+    }
+
+    @Override protected void handleOnDestroy(){
+        PhoneMash job=mash;
+        if(job!=null) job.cancel();
+        super.handleOnDestroy();
+    }
 
     // ---------- Access ----------
 

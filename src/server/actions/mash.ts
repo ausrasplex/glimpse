@@ -10,7 +10,7 @@ import type { Action } from "./types";
 
 const pickOne = <T extends string>(v: unknown, allowed: readonly T[], d: T): T => (allowed.includes(v as T) ? (v as T) : d);
 
-function cleanSettings(raw: Record<string, unknown>, defaultQuality: Quality): MashSettings {
+export function cleanSettings(raw: Record<string, unknown>, defaultQuality: Quality): MashSettings {
   const tracks = Array.isArray(raw.tracks) ? raw.tracks.slice(0, 8).map((t) => {
     const x = (t || {}) as Record<string, unknown>;
     return { trackId: str(x.trackId, 60), start: num(x.start, 0, 3600, 0), fadeIn: num(x.fadeIn, 0, 10, 0), fadeOut: num(x.fadeOut, 0, 10, 2) };

@@ -34,9 +34,10 @@ export function Projects() {
   const { db, act, local, actSoon, nav, me, toast } = useApp();
   const [filter, setFilter] = useState("all");
   const [showArch, setShowArch] = useState(false);
-  const cats = S.userCategories(db, me.id);
+  const cats = db.categories;
   const all = S.sortProjects(S.myProjects(db, me.id));
-  const list = all.filter((x) => filter === "all" || x.m.categoryId === filter);
+  const selected = cats.some(c => c.id === filter) ? filter : "all";
+  const list = all.filter((x) => selected === "all" || x.m.categoryId === selected);
   const arch = S.myProjects(db, me.id, { archived: true });
   const pinned = list.filter((x) => x.m.pinned), others = list.filter((x) => !x.m.pinned);
   return (
@@ -45,7 +46,7 @@ export function Projects() {
       <div className="scroll pad">
         <div className="hrow wrap gap6" style={{ paddingTop: 18 }}>
           {[{ id: "all", name: "All" }].concat(cats).map((c) => {
-            const on = c.id === filter;
+            const on = c.id === selected;
             return <button key={c.id} onClick={() => setFilter(c.id)} aria-pressed={on} className="hrow gap6" style={{ padding: "7px 12px", borderRadius: 16, background: on ? "#2A2825" : "var(--surface)", border: "1px solid " + (on ? "var(--fg)" : "var(--line)"), color: on ? "var(--fg)" : "var(--muted)", fontSize: 12.5, fontWeight: 600 }}>{c.color ? <span className="dot" style={{ width: 8, height: 8, background: c.color }} /> : null}{c.name}</button>;
           })}
         </div>
@@ -321,6 +322,7 @@ export function ProjectEdit({ params }) {
   const mm = editing ? S.membership(db, editing.id, me.id) : null;
   const [name, setName] = useState(editing ? editing.name : "");
   const [desc, setDesc] = useState(editing ? editing.desc : "");
+  const [phoneMash, setPhoneMash] = useState(!!editing?.phoneMash);
   const cats = S.userCategories(db, me.id);
   const [cat, setCat] = useState(mm ? mm.categoryId : (cats.find((c) => !c.daily) || cats[0]).id);
   const [ncOpen, setNcOpen] = useState(false);
@@ -332,10 +334,10 @@ export function ProjectEdit({ params }) {
     if (!name.trim()) return;
     try {
       if (editing) {
-        await act("saveProject", { projectId: editing.id, name: name.trim(), desc: desc.trim(), cover: coverMode === "pick" ? cover : null, categoryId: cat });
+        await act("saveProject", { projectId: editing.id, name: name.trim(), desc: desc.trim(), phoneMash, cover: coverMode === "pick" ? cover : null, categoryId: cat });
         toast("Project saved"); nav.back();
       } else {
-        const r = await act("createProject", { name: name.trim(), desc: desc.trim(), categoryId: cat });
+        const r = await act("createProject", { name: name.trim(), desc: desc.trim(), phoneMash, categoryId: cat });
         toast(name.trim() + " created");
         // Opened from the capture flow: go back there so the new project can be picked.
         if (params.back) nav.back(); else nav.replace("project", { projectId: r.projectId });
@@ -349,9 +351,10 @@ export function ProjectEdit({ params }) {
         <div className="stack gap10">
           <div className="field"><label className="sec" htmlFor="pe-name">Name</label><input id="pe-name" className="input" maxLength={40} placeholder="e.g. Japan Trip 2026" value={name} onChange={(e) => setName(e.target.value)} /></div>
           <div className="field"><label className="sec" htmlFor="pe-desc">Description (optional)</label><textarea id="pe-desc" className="input" rows="2" placeholder="What's this project about?" value={desc} onChange={(e) => setDesc(e.target.value)} /></div>
+          <label className="stack gap6"><span><input type="checkbox" checked={phoneMash} onChange={e => setPhoneMash(e.target.checked)} /> Allow shared originals in phone mashes</span><span className="small muted">Members can render on their phones using full videos that uploaders explicitly share. This does not change original sharing or revoke existing downloads.</span></label>
         </div>
         <div className="stack gap10">
-          <div className="hrow between" style={{ alignItems: "baseline" }}><span className="sec">Category</span><span className="small faint">Only you see your category</span></div>
+          <div className="hrow between" style={{ alignItems: "baseline" }}><span className="sec">Category</span><span className="small faint">Shared with project members</span></div>
           <div className="hrow wrap gap8">
             {cats.map((c) => (
               <button key={c.id} onClick={() => setCat(c.id)} aria-pressed={c.id === cat} className="hrow gap6" style={{ padding: "9px 13px", borderRadius: 12, background: c.id === cat ? hexA(c.color, 0.14) : "var(--surface)", border: "1.5px solid " + (c.id === cat ? c.color : "var(--line)"), color: "var(--fg)", fontSize: 13, fontWeight: 600 }}>
@@ -399,12 +402,12 @@ export function Categories() {
   const [del, setDel] = useState(null);
   const [moveTo, setMoveTo] = useState(null);
   const cats = S.userCategories(db, me.id);
-  const uses = (id) => db.members.filter((m) => m.userId === me.id && m.categoryId === id).length;
+  const uses = (id) => db.members.filter((m) => m.userId === me.id && m.role === "OWNER" && m.categoryId === id).length;
   const patch = (id, o) => { local((n) => Object.assign(n.categories.find((c) => c.id === id), o)); actSoon("cat-" + id + Object.keys(o).join(), "patchCategory", Object.assign({ categoryId: id }, o), o.name !== undefined ? 700 : 50); };
   const delCat = cats.find((c) => c.id === del);
   return (
     <Screen>
-      <TopBar title="Categories" sub="Personal to you" right={<button className="pill" style={{ padding: "9px 14px", fontSize: 13 }} onClick={() => { act("addCategory", { name: "New category", color: "#9B87D6", daily: false }).then((r) => setOpen(r.categoryId)).catch(() => {}); }}><Icon name="plus" size={14} stroke={2.6} />New</button>} />
+      <TopBar title="Categories" sub="Applies to projects you own" right={<button className="pill" style={{ padding: "9px 14px", fontSize: 13 }} onClick={() => { act("addCategory", { name: "New category", color: "#9B87D6", daily: false }).then((r) => setOpen(r.categoryId)).catch(() => {}); }}><Icon name="plus" size={14} stroke={2.6} />New</button>} />
       <div className="scroll pad stack gap10" style={{ paddingTop: 22 }}>
         {cats.map((c) => {
           const isOpen = open === c.id;

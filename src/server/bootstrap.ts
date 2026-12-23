@@ -1,3 +1,4 @@
+import { projectCategories } from "./projectCategories";
 import { getTableColumns } from "drizzle-orm";
 import { projectThumbs, posterBytes } from "./posters";
 // Everything one signed-in person is allowed to see, in the shape the app's screens use.
@@ -57,6 +58,7 @@ export async function buildBootstrap(me: User) {
   const admin = me.role === "ADMIN";
   const settings = await getSettings();
 
+  const pulse = await pulseOf(me.id);
   const myMembers = await db.select().from(schema.members).where(eq(schema.members.userId, me.id));
   const projectIds = [...new Set(myMembers.map((m) => m.projectId))];
   const activeIds = myMembers.filter((m) => m.status === "ACTIVE").map((m) => m.projectId);
@@ -89,7 +91,10 @@ export async function buildBootstrap(me: User) {
   if (extra.length) users.push(...(await db.select().from(schema.users).where(inArray(schema.users.id, extra))));
 
   const moodRows = await db.select().from(schema.moods).where(inArray(schema.moods.userId, coIds)).orderBy(schema.moods.sort);
-  const categories = await db.select().from(schema.categories).where(eq(schema.categories.userId, me.id)).orderBy(schema.categories.sort);
+  const ownerCats = members.filter(m => m.role === "OWNER" && m.status === "ACTIVE" && m.categoryId).map(m => m.categoryId!);
+  const cat = schema.categories;
+  const rows = await db.select().from(cat).where(or(eq(cat.userId, me.id), inArray(cat.id, ownerCats))).orderBy(cat.sort);
+  const { categories, ids } = projectCategories(me.id, members, rows);
   const mashes = activeIds.length
     ? await db.select().from(schema.mashes).where(or(eq(schema.mashes.ownerId, me.id), and(inArray(schema.mashes.projectId, activeIds), eq(schema.mashes.shared, true))))
     : await db.select().from(schema.mashes).where(eq(schema.mashes.ownerId, me.id));
@@ -114,11 +119,11 @@ export async function buildBootstrap(me: User) {
     users: users.map((u) => userOut(u, u.id === me.id, admin)),
     categories: categories.map((c) => ({ id: c.id, userId: c.userId, name: c.name, color: c.color, daily: c.daily, isDefault: c.isDefault })),
     moods,
-    projects: projects.map((p) => ({ id: p.id, name: p.name, desc: p.desc, ownerId: p.ownerId, createdAt: ms(p.createdAt), cover: inviteCounts[p.id] ? null : p.coverMediaId, invite: inviteCounts[p.id] })),
+    projects: projects.map((p) => ({ id: p.id, name: p.name, desc: p.desc, phoneMash: p.phoneMash, ownerId: p.ownerId, createdAt: ms(p.createdAt), cover: inviteCounts[p.id] ? null : p.coverMediaId, invite: inviteCounts[p.id] })),
     members: members.map((m) => ({
       id: m.id, projectId: m.projectId, userId: byEmail(m) && !admin ? null : m.userId, role: m.role, status: m.status, inviteId: admin ? m.inviteId : null,
       email: m.userId === me.id || ownerOf.has(m.projectId) || admin ? m.email : null,
-      categoryId: m.userId === me.id ? m.categoryId : null, pinned: m.userId === me.id ? m.pinned : false, archived: m.userId === me.id ? m.archived : false,
+      categoryId: m.userId === me.id ? ids.get(m.projectId) ?? null : null, pinned: m.userId === me.id ? m.pinned : false, archived: m.userId === me.id ? m.archived : false,
       invitedBy: m.invitedBy, invitedAt: ms(m.invitedAt), joinedAt: ms(m.joinedAt), lastViewed: ms(m.lastViewedAt)
     })),
     media: mediaRows.map((m) => mediaOut({ ...m, derivedSize: m.derivedSize + Number(m.extraBytes) }, m.ownerId === me.id)),
@@ -137,16 +142,23 @@ export async function buildBootstrap(me: User) {
     prefs: { [me.id]: me.prefs },
     mashPicks: Object.fromEntries(picks.map((p) => [p.projectId, p.excluded])),
     invitesSentToday: { [me.id]: sentToday?.n ?? 0 },
-    pulse: await pulseOf(me.id),
+    pulse,
     session: { userId: me.id }
   };
 }
 
 // What the sign-in, invite and setup pages get before anyone is signed in.
-// A small fingerprint of someone's notifications: it changes whenever they get a new one.
+// Keep open clients in sync when an owner edits a category without sending a notification.
 export async function pulseOf(userId: string): Promise<string> {
   const [r] = await db.select({ n: sql<number>`count(*)::int`, at: sql<string>`coalesce(max(${schema.notifications.createdAt})::text, '')` }).from(schema.notifications).where(eq(schema.notifications.userId, userId));
-  return r.n + "/" + r.at;
+  const [state] = await db.select({ value: sql<string>`hashtextextended(coalesce(string_agg(
+    json_build_array(viewer.project_id, owner.user_id, c.id, c.name, c.color, c.daily)::text,
+    ',' order by viewer.project_id), ''), 0)::text` })
+    .from(sql`project_members viewer
+      join project_members owner on owner.project_id = viewer.project_id and owner.status = 'ACTIVE' and owner.role = 'OWNER'
+      join categories c on c.id = owner.category_id and c.user_id = owner.user_id`)
+    .where(sql`viewer.user_id = ${userId} and viewer.status = 'ACTIVE'`);
+  return r.n + "/" + r.at + "/" + state.value;
 }
 
 export async function publicBootstrap() {
