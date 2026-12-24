@@ -1,0 +1,28 @@
+name: Verify signed Glimpse 0.4.0 public release
+on:
+  push:
+    branches: ["chatgpt/verify-public-0.4.0"]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-040
+          run-id: 51587039311
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/signed
+      - name: Compare public latest assets with signed APK
+        run: |
+          set -euo pipefail
+          cd "$(mktemp -d)"
+          for f in glimpse-0.4.0.apk glimpse-0.4.0.apk.sha256; do
+            curl -fsSL --retry 5 --retry-all-errors -o "$f" "https://github.com/ausrasplex/glimpse/releases/latest/download/$f"
+            cmp "$f" "$RUNNER_TEMP/signed/$f"
+          done
+          sha256sum -c glimpse-0.4.0.apk.sha256
+          sha256sum glimpse-0.4.0.apk
