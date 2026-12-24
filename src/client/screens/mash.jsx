@@ -1,3 +1,4 @@
+import { PhoneMash } from "./phoneMash.jsx";
 import { NativeSequence } from "./nativeSequence.jsx";
 import React from "react";
 import { useApp, live } from "../store.jsx";
@@ -322,6 +323,7 @@ export function MashStep2() {
       <TopBar title="Review clips" sub={"Step 2 of 3 · " + (x ? x.p.name : "") + " · " + rangeText(r)} backLabel="Back to step 1" />
       <Steps n={2} of={3} />
       <div className="scroll pad stack gap24" style={{ paddingTop: 22 }}>
+        <PhoneMash entries={picked} project={x?.p} />
         <NativeSequence entries={picked} />
         {multi.length ? (
           <div className="stack gap10">
@@ -359,7 +361,7 @@ export function MashStep2() {
         <div style={{ height: 6 }} />
       </div>
       <div className="stack gap8" style={{ padding: "12px 20px calc(22px + env(safe-area-inset-bottom, 0px))", flexShrink: 0 }}>
-        <button className="btn" disabled={!picked.length} onClick={() => nav.go("mash3")}>{missed.length ? "Skip missed days & continue" : "Continue"}</button>
+        <button className="btn" disabled={!picked.length} onClick={() => nav.go("mash3")}>{missed.length ? "Skip missed days & continue" : "Continue on server"}</button>
         <span className="small faint" style={{ textAlign: "center" }}>{picked.length} clips from {new Set(picked.map((e) => e.date)).size} days will be mashed</span>
       </div>
     </Screen>

@@ -61,6 +61,7 @@ export const projects = pgTable("projects", {
   desc: text("desc").notNull().default(""),
   ownerId: text("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   coverMediaId: text("cover_media_id"),
+  phoneMash: boolean("phone_mash").notNull().default(false),
   createdAt: ts("created_at").notNull().defaultNow()
 });
 

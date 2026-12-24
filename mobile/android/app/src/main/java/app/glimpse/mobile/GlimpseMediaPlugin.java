@@ -46,6 +46,98 @@ import org.json.JSONObject;
 )
 public class GlimpseMediaPlugin extends Plugin {
     private final ExecutorService work = Executors.newFixedThreadPool(3);
+    @PluginMethod
+    public void mashWifi(PluginCall call) {
+        JSObject result=new JSObject();
+        result.put("connected",PhoneMash.wifiConnected(getContext()));
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void offlineMash(PluginCall call) {
+        String tag=call.getString("tag",""), project=call.getString("project","");
+        if(!tag.matches("[a-zA-Z0-9_-]{43}") || !project.matches("[a-zA-Z0-9_-]{1,60}")){
+            call.reject("Invalid offline selection."); return;
+        }
+        File file=new File(getContext().getNoBackupFilesDir(),"mash-library/"+tag+"/"+project+".json");
+        try {
+            if(!file.isFile() || file.length()>120000) throw new java.io.IOException();
+            String cuts;
+            try(java.io.BufferedReader reader=new java.io.BufferedReader(new java.io.FileReader(file))){
+                cuts=reader.readLine();
+            }
+            Intent intent=new Intent(getContext(),SequenceActivity.class)
+                .putExtra("offlineTag",tag).putExtra("cuts",cuts);
+            startActivityForResult(call,intent,"sequenceResult");
+        } catch(Exception e){call.reject("No saved clips for this project yet.");}
+    }
+
+    // A killed process cannot run finally. Reclaim interrupted downloads once on the next launch.
+    private static final java.util.concurrent.atomic.AtomicBoolean cleaned=new java.util.concurrent.atomic.AtomicBoolean();
+    @Override public void load() {
+        super.load();
+        if(cleaned.compareAndSet(false,true)) {
+            work.execute(()->{
+                synchronized(GlimpseMediaPlugin.this) {
+                    if(mash!=null) return;
+                    PhoneMash.erase(new File(getContext().getCacheDir(),"phone-mash-v1"));
+                    for(File dir:getContext().getExternalCacheDirs())
+                        if(dir!=null) PhoneMash.erase(new File(dir,"phone-mash-v1"));
+                }
+            });
+        }
+    }
+
+    private volatile PhoneMash mash;
+    @PluginMethod
+    public void inspectMash(PluginCall call) {
+        work.execute(() -> {
+            try { call.resolve(new PhoneMash(getContext(),call).inspect()); }
+            catch(Exception e){ call.reject("Couldn’t check device storage."); }
+        });
+    }
+
+    @PluginMethod
+    public synchronized void phoneMash(PluginCall call) {
+        if(mash!=null){ call.reject("An export is already running."); return; }
+        try {
+            PhoneMash next=new PhoneMash(getContext(),call);
+            mash=next;
+            work.execute(()->{
+                try { next.run(); }
+                finally { mash=null; }
+            });
+        } catch(Exception e){ call.reject("Invalid phone mash."); }
+    }
+
+    @PluginMethod
+    public void mashStatus(PluginCall call) {
+        PhoneMash job=mash;
+        JSObject info=new JSObject();
+        info.put("status",job==null ? "" : job.status);
+        call.resolve(info);
+    }
+
+    @PluginMethod
+    public void cancelMash(PluginCall call) {
+        PhoneMash job=mash;
+        if(job!=null) job.cancel();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public synchronized void clearMashLibrary(PluginCall call) {
+        PhoneMash job=mash;
+        if(job!=null) job.cancel();
+        PhoneMash.erase(new java.io.File(getContext().getNoBackupFilesDir(),"mash-library"));
+        call.resolve();
+    }
+
+    @Override protected void handleOnDestroy(){
+        PhoneMash job=mash;
+        if(job!=null) job.cancel();
+        super.handleOnDestroy();
+    }
 
     // ---------- Access ----------
 

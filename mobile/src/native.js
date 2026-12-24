@@ -73,19 +73,24 @@ const g = {
     return SecureStorage.remove(offlineKey).catch(() => {});
   },
   async setServer(url) {
+    if (this.native && this.token) await Media.clearMashLibrary().catch(() => {});
     await this.clearCapture();
     this.server = url;
     this.token = null; this.fileKey = null;
     await Preferences.set({ key: "server", value: url });
   },
   async forgetServer() {
+    if (this.native && this.token) await Media.clearMashLibrary().catch(() => {});
     await this.clearCapture();
     if (this.server) await SecureStorage.remove("token:" + this.server).catch(() => {});
     await Preferences.remove({ key: "server" });
     this.server = ""; this.token = null; this.fileKey = null;
   },
   setToken(t) {
-    if (t !== this.token) this.clearCapture();
+    if (t !== this.token) {
+      this.clearCapture();
+      if (this.token && this.native) Media.clearMashLibrary().catch(() => {});
+    }
     this.token = t || null;
     if (!t) { this.fileKey = null; reminders.clear(); }
     const k = "token:" + this.server;
@@ -183,6 +188,25 @@ const g = {
     pruneQueue: keep => Media.pruneQueue({ keep }),
     pinClip: (uri, size, tree) => Media.pinClip({ uri, size, tree }),
     releaseClip: name => Media.releaseClip({ name }),
+    async mashRequest(options, run = false) {
+      const { server, token } = g;
+      if (!server || !token) throw new Error("Sign in again.");
+      const tag = await sessionTag(server, token);
+      if (g.server !== server || g.token !== token) throw new Error("Session changed.");
+      const args = { ...options, server, token, tag };
+      return run ? Media.phoneMash(args) : Media.inspectMash(args);
+    },
+    onWifi: () => Media.mashWifi().then(r=>r.connected),
+    async offlineMash(project) {
+      const {server, token} = g;
+      if (!server || !token) throw new Error("Sign in again.");
+      const tag = await sessionTag(server,token);
+      if (token !== g.token || server !== g.server) throw new Error("Session changed.");
+      return Media.offlineMash({ tag, project });
+    },
+    mashStatus: () => Media.mashStatus(),
+    cancelMash: () => Media.cancelMash(),
+    clearMashLibrary: () => Media.clearMashLibrary(),
     previewSequence: cuts => {
       if (!g.fileKey || !g.server) throw new Error("No media session");
       return Media.previewSequence({ server: g.server, key: g.fileKey, cuts });

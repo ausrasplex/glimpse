@@ -271,6 +271,10 @@ export function OfflineHome() {
           {message && <span className="small muted" role="status">{message}</span>}
         </div>
         <div className="stack gap10">
+          {app?.media?.offlineMash && <>
+            <span className="sec">My saved videos</span>
+            {db.projects.map(p=><button key={p.id} className="btn outline sm" onClick={()=>app.media.offlineMash(p.id).catch(e=>setMessage(e.message))}>Watch {p.name} offline</button>)}
+          </>}
           <span className="sec">Choose a project</span>
           {!db.projects.length && <span className="small muted">Connect to your server to create or join a project.</span>}
           {db.projects.map(p => <button key={p.id} className="btn ghost" onClick={() => capture(p)}>

@@ -2,7 +2,7 @@ import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { schema } from "../db";
 import { id, token, sha256 } from "../ids";
 import { encrypt, decrypt } from "../crypto";
-import { fail, notify, notifyAdmins } from "../core";
+import { fail, notify, notifyAdmins, joiningCategory } from "../core";
 import { str, bool, num } from "../http";
 import { enqueue } from "../queue";
 import { saveSettings, ssoFromEnv } from "../settings";
@@ -32,7 +32,7 @@ export async function deleteUserCompletely(db: DB, userId: string, choice: "keep
     for (const p of owned) {
       const others = await tx.select().from(schema.members).where(and(eq(schema.members.projectId, p.id), eq(schema.members.status, "ACTIVE"), ne(schema.members.userId, userId))).orderBy(schema.members.joinedAt);
       if (others.length) {
-        await tx.update(schema.members).set({ role: "OWNER" }).where(eq(schema.members.id, others[0].id));
+        await tx.update(schema.members).set({ role: "OWNER", categoryId: await joiningCategory(tx, p.id, others[0].userId!) }).where(eq(schema.members.id, others[0].id));
         await tx.update(schema.projects).set({ ownerId: others[0].userId! }).where(eq(schema.projects.id, p.id));
         await notify(tx, others[0].userId!, { type: "INFO", title: `You now own ${p.name}`, body: `${u.name.split(" ")[0]}'s account was deleted, so the project passed to you.`, link: { route: "project", params: { projectId: p.id } } });
       } else await tx.delete(schema.projects).where(eq(schema.projects.id, p.id));
@@ -279,4 +279,3 @@ export const adminCancelRender: Action = async ({ db, user }, a) => {
   await db.delete(schema.mashes).where(eq(schema.mashes.id, m.id));
   if (m.ownerId !== user.id) await notify(db, m.ownerId, { type: "INFO", title: `“${m.title}” was cancelled`, body: "The admin stopped this render. You can start it again from Mash." });
 };
-

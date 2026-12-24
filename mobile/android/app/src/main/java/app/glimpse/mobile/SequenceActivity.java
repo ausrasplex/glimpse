@@ -35,7 +35,7 @@ public final class SequenceActivity extends Activity {
     private int index;
     private long position;
     private int generation;
-    private boolean shared;
+    private boolean shared, offline;
     private boolean playing = true, failed, ready, started;
     private Uri base;
     private String key;
@@ -71,7 +71,10 @@ public final class SequenceActivity extends Activity {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         try {
-            base = Uri.parse(getIntent().getStringExtra("server"));
+            String tag=getIntent().getStringExtra("offlineTag");
+            offline=tag!=null;
+            if(offline && !tag.matches("[a-zA-Z0-9_-]{43}")) throw new IllegalArgumentException();
+            base = offline ? Uri.EMPTY : Uri.parse(getIntent().getStringExtra("server"));
             key = getIntent().getStringExtra("key");
             JSONArray list = new JSONArray(getIntent().getStringExtra("cuts"));
             for (int i=0; i<list.length(); i++) {
@@ -81,8 +84,9 @@ public final class SequenceActivity extends Activity {
                 if (!id.matches("[a-zA-Z0-9_-]+") || from < 0 || to <= from) throw new IllegalArgumentException();
                 original.add(c.getBoolean("original")); muted.add(c.getBoolean("muted"));
                 String entry = c.optString("sharedEntry", "");
-                Uri uri = source(id, original.get(i));
-                if (!entry.isEmpty()) {
+                Uri uri = offline ? Uri.fromFile(new File(getNoBackupFilesDir(),"mash-library/"+tag+"/"+id+".mp4"))
+                    : source(id, original.get(i));
+                if (!offline && !entry.isEmpty()) {
                     if (!entry.matches("[a-zA-Z0-9_-]+")) throw new IllegalArgumentException();
                     shared = true;
                     uri = base.buildUpon().appendPath("api").appendPath("files").appendPath("entry")
@@ -153,13 +157,13 @@ public final class SequenceActivity extends Activity {
         if (player!=null) player.setVolume(muted.get(index) ? 0 : 1);
         enable(previous,index>0); enable(next,index+1<items.size());
         enable(play,true); enable(sound,true);
-        export.setVisibility(shared || original.contains(false) ? View.GONE : View.VISIBLE);
+        export.setVisibility(offline || shared || original.contains(false) ? View.GONE : View.VISIBLE);
         export.setText(ready ? "Share silent test" : "Render silent test");
     }
     private final Runnable timeout = () -> fallback();
     private void fallback() {
         if (player==null) return;
-        if (original.get(index)) {
+        if (!offline && original.get(index)) {
             original.set(index,false);
             MediaItem item=items.get(index);
             items.set(index,item.buildUpon().setUri(source(item.mediaId,false)).build());

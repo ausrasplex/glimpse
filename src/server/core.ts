@@ -48,11 +48,10 @@ export async function freestyleCategory(tx: Tx, userId: string): Promise<string 
   return any?.id ?? null;
 }
 
-// Categories belong to each person, so a shared project's style reaches a member as the same category in their own
-// list: matched by name, or copied in if they don't have it.
+// Keep the project's exact style when a different member inherits ownership.
 export async function sameCategory(tx: Tx, userId: string, src: { name: string; color: string; daily: boolean }): Promise<string> {
   const mine = await tx.select().from(schema.categories).where(eq(schema.categories.userId, userId));
-  const hit = mine.find((c) => c.name.toLowerCase() === src.name.toLowerCase());
+  const hit = mine.find((c) => c.name === src.name && c.color === src.color && c.daily === src.daily);
   if (hit) return hit.id;
   const cid = id("c_");
   await tx.insert(schema.categories).values({ id: cid, userId, name: src.name, color: src.color, daily: src.daily, sort: mine.length });
@@ -99,15 +98,15 @@ export async function checkMilestones(tx: Tx, projectId: string, before: { count
   for (const t of [50, 100, 250, 500, 1000]) if (before.count < t && after.count >= t) hits.push({ title: `${p.name} hit ${t} glimpses 🎉`, body: "Every one of them is still in there.", label: "Mash them all", range: "all", streak: false });
   for (const t of [7, 30, 100, 365]) if (before.streak < t && after.streak >= t) hits.push({ title: `${t}-day streak in ${p.name} 🔥`, body: t === 7 ? "A full week of glimpses in a row." : `${t} days in a row. Seriously impressive.`, label: t === 7 ? "Mash the week" : "Mash the streak", range: t === 7 ? "week" : t === 30 ? "this" : "year", streak: true });
   if (!hits.length) return;
-  const ms = await tx.select({ userId: schema.members.userId, categoryId: schema.members.categoryId }).from(schema.members).where(and(eq(schema.members.projectId, projectId), eq(schema.members.status, "ACTIVE")));
+  const ms = await tx.select({ role: schema.members.role, userId: schema.members.userId, categoryId: schema.members.categoryId }).from(schema.members).where(and(eq(schema.members.projectId, projectId), eq(schema.members.status, "ACTIVE")));
   const userIds = ms.map((m) => m.userId!).filter(Boolean);
   const us = userIds.length ? await tx.select({ id: schema.users.id, prefs: schema.users.prefs }).from(schema.users).where(inArray(schema.users.id, userIds)) : [];
-  const catIds = ms.map((m) => m.categoryId!).filter(Boolean);
-  const cats = catIds.length ? await tx.select({ id: schema.categories.id, daily: schema.categories.daily }).from(schema.categories).where(inArray(schema.categories.id, catIds)) : [];
+  const categoryId = ms.find(m => m.role === "OWNER")?.categoryId;
+  const category = categoryId ? await tx.query.categories.findFirst({ where: eq(schema.categories.id, categoryId) }) : null;
   for (const h of hits) for (const m of ms) {
     const u = us.find((x) => x.id === m.userId);
     if (!u || (u.prefs as { milestones?: boolean }).milestones === false) continue;
-    if (h.streak && !cats.find((c) => c.id === m.categoryId)?.daily) continue;
+    if (h.streak && !category?.daily) continue;
     await notify(tx, u.id, { type: "MILESTONE", title: h.title, body: h.body, action: { label: h.label, route: "mash1", params: { projectId, range: h.range } } });
   }
 }

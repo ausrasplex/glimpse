@@ -1,8 +1,10 @@
+import { useWarmNeighbours } from "../mediaWarm.js";
 import React from "react";
+import { clipLoop } from "../clipLoop";
 import { ClipInfo, ClipInfoButton } from "./clipInfo.jsx";
 import { useApp } from "../store.jsx";
 import { Icon } from "../icons.jsx";
-import { Screen, Sheet, Thumb, ClipView, PlayBadge, Avatar, Confirm } from "../ui.jsx";
+import { Screen, Sheet, Thumb, ClipView, NO_POSTER, PlayBadge, Avatar, Confirm } from "../ui.jsx";
 import { MoodPicker, resolveMood } from "./capture.jsx";
 import * as S from "../sel.js";
 import { download } from "../platform.js";
@@ -306,6 +308,27 @@ function MuteButton({ e, style }) {
   return <button className="iconbtn" aria-label={e.muted ? "Unmute this clip" : "Mute this clip"} aria-pressed={!!e.muted} onClick={flip} style={style}><Icon name={e.muted ? "mute" : "volume"} size={17} color={e.muted ? "var(--accent)" : undefined} /></button>;
 }
 
+function ViewerClip(props) {
+  const { m, start, end, playing, muted, style, children } = props;
+  const first = useRef(null), second = useRef(null), player = useRef(null);
+  const src = m.kind === "video" && !m.liveId && !m.liveUrl && end > start ? m.src : null;
+  useEffect(() => {
+    if (!src) return;
+    const controller = clipLoop(first.current, second.current, start || 0, end);
+    player.current = controller;
+    return () => { controller.dispose(); player.current = null; };
+  }, [src, start, end]);
+  useEffect(() => { player.current?.setPlaying(playing); }, [playing, src, start, end]);
+  if (!src) return <ClipView {...props} />;
+  return (
+    <div className="thumb" style={{ ...style, background: "#000" }}>
+      <video ref={first} src={src} poster={m.thumb || NO_POSTER} muted={muted} playsInline style={{ position: "absolute", inset: 0 }} />
+      <video ref={second} poster={NO_POSTER} muted={muted} playsInline preload="auto" aria-hidden="true" style={{ position: "absolute", inset: 0, opacity: 0 }} />
+      {children}
+    </div>
+  );
+}
+
 // Full-screen playback with the day and note on the clip, like a mash. Each clip loops until you move on or tap to pause. Swipe (or the arrow keys) for other days.
 function Player({ entryId, onClose }) {
   const { db, me } = useApp();
@@ -317,6 +340,7 @@ function Player({ entryId, onClose }) {
   const [room, setRoom] = useState({ w: 390, h: 760 });
   const e = S.entry(db, id) || S.entry(db, entryId);
   const { prev, next, at, of } = neighbours(db, e);
+  useWarmNeighbours(prev && S.entryMedia(db,prev)?.src, next && S.entryMedia(db,next)?.src);
   const go = (x, d) => { if (!x) return; setDir(d); setId(x.id); setPlaying(true); };
   const close = () => onClose(e.id);
   const swipe = useSwipe(() => go(prev, -1), () => go(next, 1));
@@ -357,13 +381,13 @@ function Player({ entryId, onClose }) {
       </div>
       <div ref={area} {...swipe} style={Object.assign({ position: "relative", flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }, swipe.style)}>
         <div key={e.id} className={dir > 0 ? "from-right" : dir < 0 ? "from-left" : ""} style={{ position: "relative", width: w, height: h }}>
-          <ClipView m={c.m} start={c.start} end={c.end} playing={playing && !info} loop muted={!!e.muted} style={{ position: "absolute", inset: 0, borderRadius: 0 }}>
+          <ViewerClip m={c.m} start={c.start} end={c.end} playing={playing && !info} loop muted={!!e.muted} style={{ position: "absolute", inset: 0, borderRadius: 0 }}>
             {/* The day and the note together, in one box at the bottom. */}
             <span className="stack" style={{ position: "absolute", left: edge, bottom: edge, maxWidth: "82%", gap: Math.round(fs * 0.2), padding: Math.round(fs * 0.5) + "px " + Math.round(fs * 0.7) + "px", borderRadius: Math.round(fs * 0.55), background: "rgba(0,0,0,0.5)", color: "#FFFFFF", lineHeight: 1.3, pointerEvents: "none" }}>
               <span style={{ fontSize: Math.round(fs * 0.8), fontWeight: 700, letterSpacing: "0.02em", opacity: e.note ? 0.85 : 1 }}>{day}</span>
               {e.note ? <span style={{ fontSize: fs, fontWeight: 600, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{e.note}</span> : null}
             </span>
-          </ClipView>
+          </ViewerClip>
           <button aria-label={playing ? "Pause" : "Play"} onClick={() => setPlaying(!playing)} style={{ position: "absolute", inset: 0, background: "transparent", border: "none", padding: 0, display: "flex", alignItems: "center", justifyContent: "center", color: "#F2EFE9" }}>
             {!playing ? <span style={{ width: 64, height: 64, borderRadius: "50%", background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "center", justifyContent: "center" }}><Icon name="play" size={24} /></span> : null}
           </button>
