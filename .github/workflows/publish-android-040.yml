@@ -1,0 +1,131 @@
+name: Publish signed Glimpse 0.4.0
+on:
+  push:
+    branches: ["chatgpt/publish-0.4.0-7199f8b"]
+permissions:
+  contents: write
+  actions: read
+env:
+  TARGET: 7199f8b7d567128bfe4b96e4b71d73ce2289f5f6
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7199f8b7d567128bfe4b96e4b71d73ce2289f5f6
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # GitHub's Ubuntu runners come with the Android SDK; add the platform and build tools Capacitor 8 builds with.
+      # (Newer SDK tools replace sdkmanager with the "android" command; use whichever this runner has.)
+      - name: Android SDK
+        run: |
+          sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          bin="$sdk/cmdline-tools/latest/bin"
+          if [ -x "$bin/android" ]; then
+            "$bin/android" sdk install platforms/android-36 build-tools/36.1.0
+          else
+            yes | "$bin/sdkmanager" --licenses > /dev/null || true
+            "$bin/sdkmanager" "platforms;android-36" "build-tools;36.1.0"
+          fi
+
+      - name: Version
+        id: version
+        run: |
+          v=$(node -p "require('./mobile/package.json').version")
+          test "$v" = 0.4.0
+          test "$(git rev-parse HEAD)" = "$TARGET"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "app-v$v" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} doesn't match mobile/package.json (app-v$v)"; exit 1
+          fi
+
+      # The app bundles the website's interface (src/client), so it needs the main project's packages too.
+      - run: npm ci
+      - run: npm ci
+        working-directory: mobile
+
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.GLIMPSE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then echo "::error::Add the GLIMPSE_KEYSTORE_BASE64 secret (see mobile/README.md)"; exit 1; fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "GLIMPSE_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Build
+        working-directory: mobile
+        env:
+          GLIMPSE_KEYSTORE_PASSWORD: ${{ secrets.GLIMPSE_KEYSTORE_PASSWORD }}
+          GLIMPSE_KEY_ALIAS: ${{ secrets.GLIMPSE_KEY_ALIAS }}
+          GLIMPSE_KEY_PASSWORD: ${{ secrets.GLIMPSE_KEY_PASSWORD }}
+        run: |
+          chmod +x android/gradlew
+          npm run apk:release
+
+      - name: APK and checksum
+        id: files
+        run: |
+          v=${{ steps.version.outputs.version }}
+          mkdir -p out
+          cp mobile/android/app/build/outputs/apk/release/app-release.apk "out/glimpse-$v.apk"
+          (cd out && sha256sum "glimpse-$v.apk" > "glimpse-$v.apk.sha256")
+          { cat mobile/RELEASE_NOTES.md; echo; echo "SHA-256: \`$(cut -d' ' -f1 out/glimpse-$v.apk.sha256)\`"; } > out/notes.md
+
+
+      - name: Verify release signing and upgrade path
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download app-v0.3.0 -p glimpse-0.3.0.apk -D previous
+          echo '56f1565acd7c55b4ba585e926acea9302c08ab1a2bcb3a9fefb03dac7c05627e  previous/glimpse-0.3.0.apk' | sha256sum -c -
+          bin="$ANDROID_HOME/build-tools/36.1.0"
+          for apk in previous/glimpse-0.3.0.apk out/glimpse-0.4.0.apk; do
+            "$bin/apksigner" verify --print-certs "$apk" > "$apk.cert"
+            grep -i 'certificate SHA-256 digest:' "$apk.cert" | awk '{print $NF}' | sort -u > "$apk.signer"
+            grep -Ex '[0-9a-fA-F]{64}' "$apk.signer"
+            "$bin/aapt" dump badging "$apk" > "$apk.info"
+            head -n 1 "$apk.info"
+          done
+          cmp previous/*.signer out/*.signer
+          grep -F "package: name='app.glimpse.mobile' versionCode='300' versionName='0.3.0'" previous/*.info
+          grep -F "package: name='app.glimpse.mobile' versionCode='400' versionName='0.4.0'" out/*.info
+          (cd out && sha256sum -c glimpse-0.4.0.apk.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-040
+          path: out/
+          retention-days: 7
+      - name: Publish after server image succeeds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for i in {1..50}; do
+            status=$(gh api repos/ausrasplex/glimpse/actions/runs/51586837571 --jq '.conclusion // "waiting"')
+            if [ "$status" != waiting ]; then break; fi
+            sleep 10
+          done
+          test "$status" = success
+          gh release create app-v0.4.0 --target "$TARGET" --title "Glimpse for Android 0.4.0" --notes-file out/notes.md --latest out/glimpse-0.4.0.apk out/glimpse-0.4.0.apk.sha256
+      - name: Verify public downloads
+        run: |
+          set -euo pipefail
+          mkdir public && cd public
+          for f in glimpse-0.4.0.apk glimpse-0.4.0.apk.sha256; do
+            curl -fsSL --retry 5 --retry-all-errors -o "$f" "https://github.com/ausrasplex/glimpse/releases/download/app-v0.4.0/$f"
+          done
+          sha256sum -c glimpse-0.4.0.apk.sha256
+          cmp glimpse-0.4.0.apk ../out/glimpse-0.4.0.apk
