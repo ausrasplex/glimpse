@@ -368,7 +368,7 @@ export function Trim({ params }) {
         const day = await filmedDay(f, "video");
         const entry = d.date || todayKey();
         const offer = day && day !== entry && day <= todayKey();
-        const dates = offer ? { filmedLabel: dayLabel(day), entryLabel: dayLabel(entry) } : {};
+        const dates = { ...(day && { filmedOn: dayLabel(day) }), ...(offer && { filmedLabel: dayLabel(day), entryLabel: dayLabel(entry) }) };
         const result = await phone.editMoment(f.uri, maximum, -1, 10, false, dates);
         choice = nativeTrim(result, maximum);
         if (offer && [1, 2].includes(result?.dateChoice)) chosenDate = result.dateChoice === 1 ? day : entry;
@@ -712,9 +712,10 @@ export function NoteMood() {
   const editAgain = async () => {
     const uri = uploads[d.liveId]?.file?.uri;
     const maximum = Math.floor(clipMaxOf(db.server.clipLimit) * 10);
+    const day = filmedOf(db, d);
     let choice;
     try {
-      choice = nativeTrim(await phone.editMoment(uri, maximum, Math.round(d.start * 10), Math.round(d.len * 10), d.muted), maximum);
+      choice = nativeTrim(await phone.editMoment(uri, maximum, Math.round(d.start * 10), Math.round(d.len * 10), d.muted, day ? { filmedOn: dayLabel(day) } : {}), maximum);
     } catch { choice = { action: "standard" }; }
     if (choice.action === "cancel") return;
     setDraft(cur => cur?.liveId === d.liveId ? { ...cur, ...choice.selection, note, mood, thumb: null, nativeTrim: choice.action === "confirm" } : cur);
