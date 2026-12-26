@@ -29,10 +29,12 @@ final class MomentStrip extends View {
     private float offset;
     private int edge;
     private float gripX, gripValue, gripScale, anchor;
+    // The jog buttons sit over both ends of the strip.
+    static final int ARROW = 44;
     private final Runnable extend = new Runnable() {
         @Override public void run() {
             if (closed || edge == 0) return;
-            float outside = 24 - (edge < 0 ? gripX : getWidth() - gripX) / density;
+            float outside = ARROW + 24 - (edge < 0 ? gripX : getWidth() - gripX) / density;
             if (outside < 0) return;
             gripValue += edge * Math.min(10, (8 + outside) / 8);
             changeEdge();
@@ -84,7 +86,7 @@ final class MomentStrip extends View {
 
     private float scale() {
         if (edge != 0) {
-            float room = Math.max(64 * density, getWidth() - anchor - 20 * density);
+            float room = Math.max(64 * density, getWidth() - anchor - (ARROW + 20) * density);
             return Math.min(room, Math.max(64 * density, gripScale * range.length)) / range.length;
         }
         return Math.min(getWidth() * .56f, Math.max(64 * density, 5.2f * density * range.length)) / range.length;

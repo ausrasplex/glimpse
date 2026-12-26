@@ -575,6 +575,7 @@ public class GlimpseMediaPlugin extends Plugin {
         String filmed = call.getString("filmedLabel");
         String entry = call.getString("entryLabel");
         if (filmed != null && entry != null) intent.putExtra("filmedLabel", filmed).putExtra("entryLabel", entry);
+        intent.putExtra("filmedOn", call.getString("filmedOn"));
         startActivityForResult(call, intent, "momentResult");
     }
 
